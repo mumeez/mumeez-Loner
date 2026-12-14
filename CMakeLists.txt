@@ -11,6 +11,8 @@ enable_testing()
 add_library(eink_core STATIC
     src/gfx/framebuffer.cpp
     src/gfx/font.cpp
+    src/gfx/dither.cpp
+    src/art/coast.cpp
 )
 target_include_directories(eink_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -23,6 +25,7 @@ add_executable(test_eink
     tests/test_main.cpp
     tests/test_framebuffer.cpp
     tests/test_font.cpp
+    tests/test_coast.cpp
 )
 target_link_libraries(test_eink PRIVATE eink_core)
 add_test(NAME test_eink COMMAND test_eink)
