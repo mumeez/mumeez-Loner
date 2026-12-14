@@ -29,6 +29,7 @@ add_library(eink_core STATIC
     src/apps/launcher/launcher_app.cpp
     src/apps/wifidrop/wifidrop_app.cpp
     src/apps/settings/settings_app.cpp
+    src/hal/esp32/crowpanel_protocol.cpp
 )
 target_include_directories(eink_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -48,6 +49,7 @@ add_executable(test_eink
     tests/test_state_and_os.cpp
     tests/test_reader_app.cpp
     tests/test_writer_and_notes.cpp
+    tests/test_esp32_driver_logic.cpp
 )
 target_link_libraries(test_eink PRIVATE eink_core)
 add_test(NAME test_eink COMMAND test_eink)
