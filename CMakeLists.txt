@@ -22,6 +22,13 @@ add_library(eink_core STATIC
     src/core/state.cpp
     src/core/os.cpp
     src/apps/reader/reader_app.cpp
+    src/apps/writer/writer_app.cpp
+    src/apps/notes/notes_app.cpp
+    src/apps/desk/desk_app.cpp
+    src/apps/stats/stats_app.cpp
+    src/apps/launcher/launcher_app.cpp
+    src/apps/wifidrop/wifidrop_app.cpp
+    src/apps/settings/settings_app.cpp
 )
 target_include_directories(eink_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -40,6 +47,7 @@ add_executable(test_eink
     tests/test_epub_and_covers.cpp
     tests/test_state_and_os.cpp
     tests/test_reader_app.cpp
+    tests/test_writer_and_notes.cpp
 )
 target_link_libraries(test_eink PRIVATE eink_core)
 add_test(NAME test_eink COMMAND test_eink)
