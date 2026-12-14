@@ -10,6 +10,7 @@ enable_testing()
 # Core hardware-independent library
 add_library(eink_core STATIC
     src/gfx/framebuffer.cpp
+    src/gfx/font.cpp
 )
 target_include_directories(eink_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -21,6 +22,7 @@ target_compile_options(eink_core PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(test_eink
     tests/test_main.cpp
     tests/test_framebuffer.cpp
+    tests/test_font.cpp
 )
 target_link_libraries(test_eink PRIVATE eink_core)
 add_test(NAME test_eink COMMAND test_eink)
