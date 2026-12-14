@@ -21,6 +21,7 @@ add_library(eink_core STATIC
     src/epub/cover_cache.cpp
     src/core/state.cpp
     src/core/os.cpp
+    src/apps/reader/reader_app.cpp
 )
 target_include_directories(eink_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -38,6 +39,7 @@ add_executable(test_eink
     tests/test_markdown.cpp
     tests/test_epub_and_covers.cpp
     tests/test_state_and_os.cpp
+    tests/test_reader_app.cpp
 )
 target_link_libraries(test_eink PRIVATE eink_core)
 add_test(NAME test_eink COMMAND test_eink)
