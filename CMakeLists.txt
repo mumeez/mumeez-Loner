@@ -30,6 +30,8 @@ add_library(eink_core STATIC
     src/apps/wifidrop/wifidrop_app.cpp
     src/apps/settings/settings_app.cpp
     src/hal/esp32/crowpanel_protocol.cpp
+    src/hal/esp32/ble_hid_keymap.cpp
+    src/hal/esp32/manifest_builder.cpp
 )
 target_include_directories(eink_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
