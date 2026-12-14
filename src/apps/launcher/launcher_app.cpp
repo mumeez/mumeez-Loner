@@ -81,8 +81,8 @@ void LauncherApp::render(const AppContext& ctx, Framebuffer& fb) {
     drawText(fb, regF, kScreenWidth - sw - 18, 12, status);
     fb.drawHLine(16, 36, kScreenWidth - 32, true);
 
-    // Subtle El Faro coastal vignette on the right
-    Rect coastRect{590, 46, 186, 94};
+    // Full-height El Faro coastal vignette filling the middle dividing section (y=36..166)
+    Rect coastRect{508, 41, 268, 120};
     art::drawElFaroCoast(fb, coastRect, 0);
     fb.drawRect(coastRect.x, coastRect.y, coastRect.w, coastRect.h, true);
 
