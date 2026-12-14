@@ -16,11 +16,15 @@ add_library(eink_core STATIC
     src/markdown/document.cpp
     src/markdown/parser.cpp
     src/markdown/renderer.cpp
+    src/epub/zip_reader.cpp
+    src/epub/epub_reader.cpp
+    src/epub/cover_cache.cpp
 )
 target_include_directories(eink_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
+target_link_libraries(eink_core PUBLIC z)
 target_compile_options(eink_core PRIVATE -Wall -Wextra -Wpedantic)
 
 # Unit test runner
@@ -30,6 +34,7 @@ add_executable(test_eink
     tests/test_font.cpp
     tests/test_coast.cpp
     tests/test_markdown.cpp
+    tests/test_epub_and_covers.cpp
 )
 target_link_libraries(test_eink PRIVATE eink_core)
 add_test(NAME test_eink COMMAND test_eink)
