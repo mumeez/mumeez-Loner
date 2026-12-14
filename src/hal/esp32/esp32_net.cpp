@@ -24,7 +24,7 @@ static const char* kIndexHtml =
     "<!doctype html><html><head><meta charset=utf-8><title>Mumeez E-Ink Drop</title>"
     "<style>body{font-family:Georgia,serif;max-width:640px;margin:2rem auto;background:#f4f2ec;color:#1a1a1a}"
     "button,input,select{font:inherit;padding:.4rem .7rem;border:1px solid #1a1a1a;background:#fff}</style></head>"
-    "<body><h1>Mumeez E-Ink · Wi-Fi Drop</h1>"
+    "<body><h1>Loner · Wi-Fi Drop</h1>"
     "<form method=POST action=/upload enctype=multipart/form-data>"
     "<select name=dir><option value=/books>/books</option><option value=/notes>/notes</option>"
     "<option value=/cheatsheets>/cheatsheets</option></select> "
@@ -51,7 +51,7 @@ bool Esp32Net::startWifiDrop(const std::string& ssid, const std::string& pass, s
         if (clock_) clock_->markSynced();
     } else {
         WiFi.mode(WIFI_AP);
-        WiFi.softAP("mumeez-ereader");
+        WiFi.softAP("loner-ereader");
         outUrl = "http://" + std::string(WiFi.softAPIP().toString().c_str());
     }
 
@@ -100,7 +100,7 @@ void Esp32Net::stopWifiDrop() {
 
 void Esp32Net::startBleScan() {
     gNetInstance = this;
-    NimBLEDevice::init("Mumeez-EInk");
+    NimBLEDevice::init("Loner-EInk");
     NimBLEDevice::setSecurityAuth(true, false, true);
     NimBLEScan* scan = NimBLEDevice::getScan();
     scan->setActiveScan(true);

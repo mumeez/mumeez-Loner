@@ -181,26 +181,36 @@ void WriterApp::render(const AppContext& ctx, Framebuffer& fb) {
 }
 
 void WriterApp::renderDrawer(Framebuffer& fb) {
-    int w = 230, x = kScreenWidth - w - 8, y = 8, h = 170;
-    fb.fillRect(x, y, w, h, false);
-    fb.drawRect(x, y, w, h, true);
+    // Sleek, box-free bottom ribbon with '|' separators and crisp underline
+    int barH = 42;
+    int barY = kScreenHeight - barH;
+    fb.fillRect(0, barY, kScreenWidth, barH, false);
+    fb.drawHLine(16, barY, kScreenWidth - 32, true);
+
     const Font& boldF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::Small);
     const Font& regF = getFont(FontFamily::Sans, FontWeight::Regular, FontSize::Small);
-    drawText(fb, boldF, x + 12, y + 8, "WRITER MENU");
-    fb.drawHLine(x + 8, y + 28, w - 16, true);
 
     const std::string items[5] = {
         "New Note",
         "Save Now",
-        std::string("Font: ") + (font_ == FontFamily::Sans ? "Sans" : "Serif"),
+        std::string("Font:") + (font_ == FontFamily::Sans ? "Sans" : "Serif"),
         "Clean Refresh",
         "Launcher"
     };
+    int curX = 24;
+    int rowY = barY + 12;
     for (int i = 0; i < 5; ++i) {
-        int ry = y + 36 + i * 24;
-        if (i == drawerSelected_) fb.drawRect(x + 8, ry - 2, w - 16, 22, true);
-        drawText(fb, i == drawerSelected_ ? boldF : regF, x + 14, ry + 1,
-                 (i == drawerSelected_ ? "> " : "  ") + items[i]);
+        bool sel = (i == drawerSelected_);
+        const Font& f = sel ? boldF : regF;
+        int w = measureText(f, items[i]);
+        drawText(fb, f, curX, rowY, items[i]);
+        if (sel) fb.fillRect(curX, rowY + f.lineHeight + 1, w, 2, true);
+        curX += w;
+        if (i + 1 < 5) {
+            curX += 14;
+            fb.drawVLine(curX, rowY + 2, f.lineHeight - 4, true);
+            curX += 15;
+        }
     }
 }
 

@@ -542,45 +542,56 @@ void ReaderApp::renderReading(const AppContext& ctx, Framebuffer& fb) {
 }
 
 void ReaderApp::renderDrawer(Framebuffer& fb) {
-    int w = 264;
-    int x = kScreenWidth - w - 8;
-    int y = 8;
-    int h = kScreenHeight - 16;
+    // Sleek, box-free bottom ribbon so you can see your book typography update live above it:
+    // '|' vertical separators between options and a crisp 2px underline under the active option.
+    int barH = 54;
+    int barY = kScreenHeight - barH;
+    fb.fillRect(0, barY, kScreenWidth, barH, false);
+    fb.drawHLine(16, barY, kScreenWidth - 32, true);
 
-    fb.fillRect(x, y, w, h, false);
-    fb.drawRect(x, y, w, h, true);
-    fb.drawRect(x + 2, y + 2, w - 4, h - 4, true);
-
-    const Font& titleF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::Small);
+    const Font& boldF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::Small);
     const Font& itemF = getFont(FontFamily::Sans, FontWeight::Regular, FontSize::Small);
-    drawText(fb, titleF, x + 12, y + 8, "READER SETTINGS");
-    fb.drawHLine(x + 8, y + 28, w - 16, true);
 
     bool bookmarked = !pageStarts_.empty() &&
                       std::find(progress_.bookmarks.begin(), progress_.bookmarks.end(),
                                 pageStarts_[static_cast<size_t>(currentPage_)]) != progress_.bookmarks.end();
 
     std::vector<std::string> labels = {
-        std::string("Focused Mode: ") + (progress_.typo.focusedMode ? "ON" : "OFF"),
-        std::string("Font: ") + fontName(progress_.typo.font),
-        std::string("Size: ") + sizeName(progress_.typo.size),
-        std::string("Spacing: ") + spacingName(progress_.typo.lineSpacing),
-        std::string("Margins: ") + marginName(progress_.typo.margin),
-        std::string("Bookmark: ") + (bookmarked ? "Saved" : "Add"),
-        isEpub_ ? "Next Chapter" : "(Single File)",
-        "Clean Refresh",
-        "Back to Library"
+        std::string("Focus:") + (progress_.typo.focusedMode ? "ON" : "OFF"),
+        std::string("Font:") + fontName(progress_.typo.font),
+        std::string("Size:") + sizeName(progress_.typo.size),
+        std::string("Space:") + spacingName(progress_.typo.lineSpacing),
+        std::string("Margin:") + marginName(progress_.typo.margin),
+        bookmarked ? "Mark:On" : "Mark",
+        isEpub_ ? "NextCh" : "Ch1",
+        "Refresh",
+        "Library"
     };
 
-    int rowY = y + 34;
+    // Two clean rows if needed, or single sleek horizontal strip across 792px
+    int curX = 20;
+    int rowY = barY + 12;
     for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
-        if (i == drawerSelected_) {
-            fb.drawRect(x + 8, rowY - 1, w - 16, 22, true);
-            drawText(fb, titleF, x + 14, rowY + 2, "> " + labels[static_cast<size_t>(i)], w - 28);
-        } else {
-            drawText(fb, itemF, x + 14, rowY + 2, "  " + labels[static_cast<size_t>(i)], w - 28);
+        bool sel = (i == drawerSelected_);
+        const Font& f = sel ? boldF : itemF;
+        int w = measureText(f, labels[static_cast<size_t>(i)]);
+        if (curX + w > kScreenWidth - 20) {
+            curX = 20;
+            rowY += 22;
         }
-        rowY += 23;
+        drawText(fb, f, curX, rowY, labels[static_cast<size_t>(i)]);
+        if (sel) {
+            fb.fillRect(curX, rowY + f.lineHeight + 1, w, 2, true);
+        }
+        curX += w;
+        if (i + 1 < static_cast<int>(labels.size())) {
+            int nextW = measureText(itemF, labels[static_cast<size_t>(i + 1)]);
+            if (curX + 18 + nextW <= kScreenWidth - 20) {
+                curX += 8;
+                fb.drawVLine(curX, rowY + 2, f.lineHeight - 4, true);
+                curX += 9;
+            }
+        }
     }
 }
 

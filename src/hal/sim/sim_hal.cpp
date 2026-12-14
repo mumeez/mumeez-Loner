@@ -36,7 +36,7 @@ bool SimDisplay::init() {
         return false;
     }
     window_ = SDL_CreateWindow(
-        "Mumeez E-Ink OS Simulator (792x272)",
+        "Loner OS Simulator (792x272)",
         SDL_WINDOWPOS_CENTERED,
         SDL_WINDOWPOS_CENTERED,
         kScreenWidth * scale_,

@@ -58,9 +58,9 @@ void LauncherApp::render(const AppContext& ctx, Framebuffer& fb) {
     fb.clear(false);
     const Font& boldF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::Small);
     const Font& regF = getFont(FontFamily::Sans, FontWeight::Regular, FontSize::Small);
-    const Font& titleF = getFont(FontFamily::Serif, FontWeight::Bold, FontSize::Medium);
+    const Font& titleF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::H2);
 
-    // Top bar: pixel wordmark + time/battery
+    // Top bar: pixelated "mumeez" wordmark + crisp sans-serif status
     art::drawMumeezWordmark(fb, 18, 12, 2);
 
     std::string status;
@@ -86,32 +86,34 @@ void LauncherApp::render(const AppContext& ctx, Framebuffer& fb) {
     art::drawElFaroCoast(fb, coastRect, 0);
     fb.drawRect(coastRect.x, coastRect.y, coastRect.w, coastRect.h, true);
 
-    drawText(fb, titleF, 20, 48, "Mumeez E-Ink");
-    drawText(fb, regF, 20, 74, "Paper-first reader & live Markdown typewriter.");
-    drawText(fb, regF, 20, 98, "Rocker: Choose  ·  Push: Open  ·  Exit: Sleep");
+    drawText(fb, titleF, 20, 46, "Loner");
+    drawText(fb, regF, 20, 82, "Paper-first reader & live Markdown typewriter.");
+    drawText(fb, regF, 20, 106, "Rocker: Choose  |  Push: Open  |  Exit: Sleep");
 
-    // Bottom horizontal app dock (7 crisp cards across 792px)
-    constexpr int kCardW = 102;
-    constexpr int kCardH = 88;
-    constexpr int kGap = 8;
-    int startX = 16;
-    int startY = 156;
+    // Clean, box-free bottom navigation strip with '|' separators & crisp underline
+    fb.drawHLine(16, 166, kScreenWidth - 32, true);
+    int curX = 24;
+    int labelY = 186;
+    int subY = 218;
 
     for (int i = 0; i < kAppCount; ++i) {
-        int x = startX + i * (kCardW + kGap);
         bool sel = (i == selected_);
+        const Font& f = sel ? boldF : regF;
+        int w = measureText(f, kApps[i].name);
+        drawText(fb, f, curX, labelY, kApps[i].name);
         if (sel) {
-            fb.drawRect(x - 2, startY - 2, kCardW + 4, kCardH + 4, true);
-            fb.drawRect(x - 1, startY - 1, kCardW + 2, kCardH + 2, true);
-            fb.fillRect(x, startY, kCardW, 24, true);
-            // Crisp inverted pill header using border accent (stays paper-light overall)
-            fb.fillRect(x + 2, startY + 2, kCardW - 4, 20, false);
+            fb.fillRect(curX, labelY + f.lineHeight + 2, w, 2, true);
         }
-        fb.drawRect(x, startY, kCardW, kCardH, true);
-        drawText(fb, sel ? boldF : regF, x + 8, startY + 12, kApps[i].name, kCardW - 14);
-        fb.drawHLine(x + 8, startY + 34, kCardW - 16, true);
-        drawText(fb, regF, x + 8, startY + 46, kApps[i].subtitle, kCardW - 14);
+        curX += w;
+        if (i + 1 < kAppCount) {
+            curX += 14;
+            fb.drawVLine(curX, labelY + 2, f.lineHeight - 4, true);
+            curX += 15;
+        }
     }
+
+    // Active app subtitle cleanly underneath
+    drawText(fb, regF, 24, subY, std::string(kApps[selected_].name) + " — " + kApps[selected_].subtitle);
 }
 
 }  // namespace eink
