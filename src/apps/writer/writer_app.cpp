@@ -48,7 +48,7 @@ void WriterApp::saveNote(const AppContext& ctx) {
 }
 
 bool WriterApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
-    constexpr int kDrawerItems = 5;
+    constexpr int kDrawerItems = 6;
     if (drawerOpen_) {
         if (ev.type == hal::EventType::Exit || ev.type == hal::EventType::MenuShort) {
             drawerOpen_ = false;
@@ -65,10 +65,11 @@ bool WriterApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
         if (ev.type == hal::EventType::RockerPush) {
             switch (drawerSelected_) {
                 case 0: newNote(ctx); drawerOpen_ = false; return true;
-                case 1: saveNote(ctx); drawerOpen_ = false; return true;
-                case 2: font_ = (font_ == FontFamily::Sans) ? FontFamily::Serif : FontFamily::Sans; return true;
-                case 3: drawerOpen_ = false; ctx.forceFullRefresh(); return true;
-                case 4: saveNote(ctx); drawerOpen_ = false; ctx.navigate(AppId::Launcher); return false;
+                case 1: saveNote(ctx); drawerOpen_ = false; ctx.navigate(AppId::Notes, "pick"); return false;
+                case 2: saveNote(ctx); drawerOpen_ = false; return true;
+                case 3: font_ = (font_ == FontFamily::Sans) ? FontFamily::Serif : FontFamily::Sans; return true;
+                case 4: drawerOpen_ = false; ctx.forceFullRefresh(); return true;
+                case 5: saveNote(ctx); drawerOpen_ = false; ctx.navigate(AppId::Launcher); return false;
             }
         }
         return false;
@@ -113,7 +114,7 @@ bool WriterApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
             if (ev.key == hal::KeyCode::Character) {
                 if (ev.utf8 == "s") { saveNote(ctx); return true; }
                 if (ev.utf8 == "n") { newNote(ctx); return true; }
-                if (ev.utf8 == "o") { saveNote(ctx); ctx.navigate(AppId::Notes); return false; }
+                if (ev.utf8 == "o") { saveNote(ctx); ctx.navigate(AppId::Notes, "pick"); return false; }
             }
         }
         if (ev.mods.alt && ev.key == hal::KeyCode::Enter) {
@@ -190,23 +191,24 @@ void WriterApp::renderDrawer(Framebuffer& fb) {
     const Font& boldF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::Small);
     const Font& regF = getFont(FontFamily::Sans, FontWeight::Regular, FontSize::Small);
 
-    const std::string items[5] = {
+    const std::string items[6] = {
         "New Note",
-        "Save Now",
+        "Open Note",
+        "Save",
         std::string("Font:") + (font_ == FontFamily::Sans ? "Sans" : "Serif"),
-        "Clean Refresh",
-        "Launcher"
+        "Refresh",
+        "Home"
     };
     int curX = 24;
     int rowY = barY + 12;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         bool sel = (i == drawerSelected_);
         const Font& f = sel ? boldF : regF;
         int w = measureText(f, items[i]);
         drawText(fb, f, curX, rowY, items[i]);
         if (sel) fb.fillRect(curX, rowY + f.lineHeight + 1, w, 2, true);
         curX += w;
-        if (i + 1 < 5) {
+        if (i + 1 < 6) {
             curX += 14;
             fb.drawVLine(curX, rowY + 2, f.lineHeight - 4, true);
             curX += 15;

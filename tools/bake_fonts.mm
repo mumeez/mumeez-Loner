@@ -79,6 +79,7 @@ int main(int argc, char** argv) {
         {"sans_bold_h3",  "Helvetica Bold 19",   "HelveticaNeue-Bold", 19.0, 114},
         {"sans_bold_h2",  "Helvetica Bold 22",   "HelveticaNeue-Bold", 22.0, 114},
         {"sans_bold_h1",  "Helvetica Bold 26",   "HelveticaNeue-Bold", 26.0, 114},
+        {"sans_display",  "Helvetica Bold 46",   "HelveticaNeue-Bold", 46.0, 112},
         {"sans_ital_md",  "Helvetica Italic 17", "HelveticaNeue-Italic",17.0, 120},
         {"mono_reg_sm",   "Menlo Regular 13",    "Menlo-Regular",      13.0, 118},
         {"mono_reg_md",   "Menlo Regular 15",    "Menlo-Regular",      15.0, 118},

@@ -58,7 +58,7 @@ void LauncherApp::render(const AppContext& ctx, Framebuffer& fb) {
     fb.clear(false);
     const Font& boldF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::Small);
     const Font& regF = getFont(FontFamily::Sans, FontWeight::Regular, FontSize::Small);
-    const Font& titleF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::H2);
+    const Font& titleF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::Display);
 
     // Top bar: pixelated "mumeez" wordmark + crisp sans-serif status
     art::drawMumeezWordmark(fb, 18, 12, 2);
@@ -87,8 +87,8 @@ void LauncherApp::render(const AppContext& ctx, Framebuffer& fb) {
     fb.drawRect(coastRect.x, coastRect.y, coastRect.w, coastRect.h, true);
 
     drawText(fb, titleF, 20, 46, "Loner");
-    drawText(fb, regF, 20, 82, "Paper-first reader & live Markdown typewriter.");
-    drawText(fb, regF, 20, 106, "Rocker: Choose  |  Push: Open  |  Exit: Sleep");
+    drawText(fb, regF, 22, 108, "Paper-first reader & live Markdown typewriter.");
+    drawText(fb, regF, 22, 132, "Rocker: Choose  |  Push: Open  |  Exit: Sleep");
 
     // Clean, box-free bottom navigation strip with '|' separators & crisp underline
     fb.drawHLine(16, 166, kScreenWidth - 32, true);

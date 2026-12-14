@@ -25,7 +25,8 @@ enum class FontSize {
     Large,
     H3,
     H2,
-    H1
+    H1,
+    Display
 };
 
 struct Glyph {

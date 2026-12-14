@@ -11,6 +11,7 @@ const Font& getFont(FontFamily family, FontWeight weight, FontSize size) {
     }
 
     if (family == FontFamily::Sans) {
+        if (size == FontSize::Display) return fonts::sans_display;
         if (size == FontSize::H1) return fonts::sans_bold_h1;
         if (size == FontSize::H2) return fonts::sans_bold_h2;
         if (size == FontSize::H3) return fonts::sans_bold_h3;

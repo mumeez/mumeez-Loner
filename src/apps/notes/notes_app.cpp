@@ -21,6 +21,7 @@ std::string parentInRoot(const std::string& dir, const std::string& root) {
 
 void NotesApp::onEnter(const AppContext& ctx, const std::string& arg) {
     viewing_ = false;
+    pickForWriter_ = (arg == "pick");
     rootDir_ = (arg == "/cheatsheets") ? "/cheatsheets" : "/notes";
     if (ctx.platform.storage) {
         ctx.platform.storage->mkdirs("/notes");
@@ -66,6 +67,9 @@ bool NotesApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
             const auto& e = entries_[static_cast<size_t>(selected_)];
             if (e.isDir) {
                 scanDir(ctx, e.fullPath);
+            } else if (pickForWriter_) {
+                ctx.navigate(AppId::Writer, e.fullPath);
+                return false;
             } else {
                 openFile(ctx, e.fullPath);
             }
@@ -83,7 +87,7 @@ bool NotesApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
                 scanDir(ctx, parent);
                 return true;
             }
-            ctx.navigate(AppId::Launcher);
+            ctx.navigate(pickForWriter_ ? AppId::Writer : AppId::Launcher);
             return false;
         }
         return false;
@@ -127,8 +131,10 @@ void NotesApp::render(const AppContext&, Framebuffer& fb) {
     const Font& regF = getFont(FontFamily::Sans, FontWeight::Regular, FontSize::Small);
 
     if (!viewing_) {
-        drawText(fb, boldF, 16, 8, "NOTES  " + currentDir_ + "/");
-        std::string hint = "Menu: Switch " + std::string(rootDir_ == "/notes" ? "Cheatsheets" : "Notes") + " · Exit: Back";
+        drawText(fb, boldF, 16, 8, (pickForWriter_ ? "OPEN NOTE  " : "NOTES  ") + currentDir_ + "/");
+        std::string hint = pickForWriter_
+            ? "Push: Open in Writer · Exit: Back to Writer"
+            : ("Menu: Switch " + std::string(rootDir_ == "/notes" ? "Cheatsheets" : "Notes") + " · Exit: Back");
         int hw = measureText(regF, hint);
         drawText(fb, regF, kScreenWidth - hw - 16, 8, hint);
         fb.drawHLine(16, 28, kScreenWidth - 32, true);

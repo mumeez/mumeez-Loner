@@ -26,6 +26,7 @@ private:
     void openFile(const AppContext& ctx, const std::string& path);
 
     bool viewing_ = false;
+    bool pickForWriter_ = false;
     std::string rootDir_ = "/notes";
     std::string currentDir_ = "/notes";
     std::vector<hal::DirEntry> entries_;
