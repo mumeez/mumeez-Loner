@@ -22,6 +22,7 @@ public:
 
     // Inspection helpers for unit tests
     bool isInLibrary() const { return mode_ == Mode::Library; }
+    bool isInToc() const { return mode_ == Mode::Toc; }
     bool isDrawerOpen() const { return drawerOpen_; }
     const std::string& currentDir() const { return currentDir_; }
     const BookProgress& currentProgress() const { return progress_; }
@@ -29,7 +30,7 @@ public:
     int totalPages() const { return static_cast<int>(pageStarts_.size()); }
 
 private:
-    enum class Mode { Library, Reading };
+    enum class Mode { Library, Reading, Toc };
 
     struct ShelfItem {
         hal::DirEntry entry;
@@ -41,11 +42,17 @@ private:
 
     void scanDirectory(const AppContext& ctx, const std::string& dir);
     bool openBook(const AppContext& ctx, const std::string& path);
-    void loadCurrentChapter();
+    bool loadReadableChapter(int start, int direction);
+    void onSleep(const AppContext& ctx) override;
+    void onWake(const AppContext& ctx) override;
+    void checkpoint(const AppContext& ctx, int pages = 0);
+    uint32_t startedMs_ = 0;
+    bool timing_ = false;
     void repaginate();
     void saveProgress(const AppContext& ctx);
     void renderLibrary(const AppContext& ctx, Framebuffer& fb);
     void renderReading(const AppContext& ctx, Framebuffer& fb);
+    void renderToc(Framebuffer& fb);
     void renderDrawer(Framebuffer& fb);
 
     Mode mode_ = Mode::Library;
@@ -64,6 +71,7 @@ private:
 
     bool drawerOpen_ = false;
     int drawerSelected_ = 0;
+    int tocSelected_ = 0;
 };
 
 }  // namespace eink

@@ -13,7 +13,8 @@ namespace eink::sim {
 
 class SimDisplay : public hal::Display {
 public:
-    explicit SimDisplay(bool headless = false, int scale = 2);
+    // scale <= 0 renders at 1:1 physical CrowPanel 5.79" size (5.47" x 1.88") using display DPI.
+    explicit SimDisplay(bool headless = false, int scale = 0);
     ~SimDisplay() override;
 
     bool init();

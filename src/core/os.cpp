@@ -48,7 +48,10 @@ bool MumeezOS::activeWantsTextInput() const {
 
 void MumeezOS::switchTo(AppId target, const std::string& arg) {
     auto cur = apps_.find(activeId_);
-    if (cur != apps_.end()) cur->second->onExit(ctx_);
+    if (cur != apps_.end()) {
+        if (!cur->second->canLeave(ctx_)) { renderNow(true); return; }
+        cur->second->onExit(ctx_);
+    }
 
     sleeping_ = false;
     activeId_ = target;
@@ -60,6 +63,16 @@ void MumeezOS::switchTo(AppId target, const std::string& arg) {
 }
 
 void MumeezOS::enterSleep() {
+    if (sleeping_) return;
+    auto cur = apps_.find(activeId_);
+    if (cur != apps_.end()) {
+        if (!cur->second->canLeave(ctx_)) {
+            if (platform_.clock) lastActivityMs_ = platform_.clock->millis();
+            renderNow(true);
+            return;
+        }
+        cur->second->onSleep(ctx_);
+    }
     sleeping_ = true;
     fb_.clear(false);
     art::drawElFaroCoast(fb_, Rect{0, 0, kScreenWidth, kScreenHeight - 24}, 0);
@@ -101,6 +114,8 @@ void MumeezOS::handleEvent(const hal::InputEvent& ev) {
 
     if (sleeping_) {
         sleeping_ = false;
+        auto cur = apps_.find(activeId_);
+        if (cur != apps_.end()) cur->second->onWake(ctx_);
         renderNow(true);
         return;
     }

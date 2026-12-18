@@ -49,8 +49,31 @@ std::string dirOf(const std::string& path) {
 
 std::string joinZipPath(const std::string& baseDir, const std::string& href) {
     if (href.empty()) return {};
-    if (href[0] == '/') return href.substr(1);
-    return baseDir + href;
+    std::string clean = href;
+    size_t hash = clean.find('#');
+    if (hash != std::string::npos) clean.resize(hash);
+    if (clean.empty()) return {};
+    std::string combined = (clean[0] == '/') ? clean.substr(1) : (baseDir + clean);
+    // Normalize "./" and "../" segments
+    std::vector<std::string> parts;
+    size_t pos = 0;
+    while (pos <= combined.size()) {
+        size_t slash = combined.find('/', pos);
+        std::string seg = (slash == std::string::npos) ? combined.substr(pos) : combined.substr(pos, slash - pos);
+        if (seg == "..") {
+            if (!parts.empty()) parts.pop_back();
+        } else if (!seg.empty() && seg != ".") {
+            parts.push_back(seg);
+        }
+        if (slash == std::string::npos) break;
+        pos = slash + 1;
+    }
+    std::string out;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0) out.push_back('/');
+        out += parts[i];
+    }
+    return out;
 }
 
 std::string decodeEntity(std::string_view ent) {
@@ -238,8 +261,10 @@ bool EpubReader::open(const hal::Storage& storage, const std::string& path) {
         pos = gt + 1;
     }
 
-    // Parse manifest <item id="..." href="..." properties="..."/>
+    // Parse manifest <item id="..." href="..." media-type="..." properties="..."/>
     std::unordered_map<std::string, std::string> idToHref;
+    std::string navPath;
+    std::string ncxPath;
     pos = 0;
     while ((pos = opfXml.find("<item", pos)) != std::string::npos) {
         if (pos + 5 < opfXml.size() && opfXml[pos + 5] == 'r') {
@@ -252,17 +277,37 @@ bool EpubReader::open(const hal::Storage& storage, const std::string& path) {
         std::string id = getAttr(tag, "id");
         std::string href = getAttr(tag, "href");
         std::string props = getAttr(tag, "properties");
+        std::string mediaType = getAttr(tag, "media-type");
         if (!id.empty() && !href.empty()) {
             std::string full = joinZipPath(opfDir, href);
             idToHref[id] = full;
             if (props.find("cover-image") != std::string::npos || (!coverMetaId.empty() && id == coverMetaId)) {
                 meta_.coverZipPath = full;
             }
+            if (props.find("nav") != std::string::npos) {
+                navPath = full;
+            }
+            if (mediaType == "application/x-dtbncx+xml") {
+                ncxPath = full;
+            }
         }
         pos = gt + 1;
     }
 
+    // Check <spine toc="..."> for EPUB 2 NCX reference
+    size_t spinePos = opfXml.find("<spine");
+    if (spinePos != std::string::npos) {
+        size_t spineGt = opfXml.find('>', spinePos);
+        if (spineGt != std::string::npos) {
+            std::string tocId = getAttr(std::string_view(opfXml.data() + spinePos, spineGt - spinePos + 1), "toc");
+            if (!tocId.empty() && idToHref.count(tocId)) {
+                ncxPath = idToHref[tocId];
+            }
+        }
+    }
+
     // Parse spine <itemref idref="..."/>
+    std::unordered_map<std::string, int> pathToSpine;
     pos = 0;
     while ((pos = opfXml.find("<itemref", pos)) != std::string::npos) {
         size_t gt = opfXml.find('>', pos);
@@ -273,19 +318,93 @@ bool EpubReader::open(const hal::Storage& storage, const std::string& path) {
         if (it != idToHref.end()) {
             int idx = static_cast<int>(spinePaths_.size());
             spinePaths_.push_back(it->second);
-            toc_.push_back(TocEntry{"Chapter " + std::to_string(idx + 1), idx});
+            if (!pathToSpine.count(it->second)) {
+                pathToSpine[it->second] = idx;
+            }
         }
         pos = gt + 1;
+    }
+
+    // Parse EPUB 3 NAV document if present
+    if (!navPath.empty()) {
+        std::string navXml;
+        if (zip_.extractEntry(navPath, navXml)) {
+            std::string navDir = dirOf(navPath);
+            size_t navStart = navXml.find("epub:type=\"toc\"");
+            if (navStart == std::string::npos) navStart = navXml.find("epub:type='toc'");
+            if (navStart == std::string::npos) navStart = navXml.find("<nav");
+            size_t navEnd = (navStart != std::string::npos) ? navXml.find("</nav>", navStart) : std::string::npos;
+            if (navStart != std::string::npos && navEnd != std::string::npos) {
+                size_t p = navStart;
+                while ((p = navXml.find("<a", p)) != std::string::npos && p < navEnd) {
+                    if (p + 2 < navXml.size() && !std::isspace(static_cast<unsigned char>(navXml[p + 2]))) {
+                        p += 2;
+                        continue;
+                    }
+                    size_t gt = navXml.find('>', p);
+                    size_t closeA = (gt != std::string::npos) ? navXml.find("</a>", gt + 1) : std::string::npos;
+                    if (gt == std::string::npos || closeA == std::string::npos || closeA > navEnd) break;
+                    std::string href = getAttr(std::string_view(navXml.data() + p, gt - p + 1), "href");
+                    std::string label = stripXhtmlToPlainText(std::string_view(navXml.data() + gt + 1, closeA - (gt + 1)));
+                    std::string full = joinZipPath(navDir, href);
+                    auto sit = pathToSpine.find(full);
+                    if (!label.empty() && sit != pathToSpine.end()) {
+                        toc_.push_back(TocEntry{label, sit->second});
+                    }
+                    p = closeA + 4;
+                }
+            }
+        }
+    }
+
+    // Fall back to EPUB 2 NCX if NAV had no entries
+    if (toc_.empty() && !ncxPath.empty()) {
+        std::string ncxXml;
+        if (zip_.extractEntry(ncxPath, ncxXml)) {
+            std::string ncxDir = dirOf(ncxPath);
+            size_t p = 0;
+            while ((p = ncxXml.find("<navPoint", p)) != std::string::npos) {
+                size_t npEnd = ncxXml.find("<navPoint", p + 9);
+                size_t closeNp = ncxXml.find("</navPoint>", p + 9);
+                size_t limit = std::min(npEnd, closeNp);
+                if (limit == std::string::npos) limit = ncxXml.size();
+                std::string_view chunk(ncxXml.data() + p, limit - p);
+                std::string label = extractTagInnerText(chunk, "text");
+                size_t cpos = chunk.find("<content");
+                std::string src;
+                if (cpos != std::string_view::npos) {
+                    size_t cgt = chunk.find('>', cpos);
+                    if (cgt != std::string_view::npos) {
+                        src = getAttr(chunk.substr(cpos, cgt - cpos + 1), "src");
+                    }
+                }
+                std::string full = joinZipPath(ncxDir, src);
+                auto sit = pathToSpine.find(full);
+                if (!label.empty() && sit != pathToSpine.end()) {
+                    toc_.push_back(TocEntry{label, sit->second});
+                }
+                p += 9;
+            }
+        }
+    }
+
+    // Final fallback: numbered spine chapters
+    if (toc_.empty()) {
+        for (int idx = 0; idx < static_cast<int>(spinePaths_.size()); ++idx) {
+            toc_.push_back(TocEntry{"Chapter " + std::to_string(idx + 1), idx});
+        }
     }
 
     open_ = !spinePaths_.empty();
     return open_;
 }
 
-std::string EpubReader::extractChapterText(int spineIndex) const {
+std::string EpubReader::extractChapterText(int spineIndex, bool* extracted) const {
+    if (extracted) *extracted = false;
     if (!open_ || spineIndex < 0 || spineIndex >= static_cast<int>(spinePaths_.size())) return {};
     std::string xhtml;
     if (!zip_.extractEntry(spinePaths_[static_cast<size_t>(spineIndex)], xhtml)) return {};
+    if (extracted) *extracted = true;
     return stripXhtmlToPlainText(xhtml);
 }
 

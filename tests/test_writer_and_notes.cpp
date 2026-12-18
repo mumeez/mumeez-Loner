@@ -4,6 +4,7 @@
 #include "apps/stats/stats_app.h"
 #include "apps/writer/writer_app.h"
 #include "core/state.h"
+#include "core/os.h"
 
 #include <map>
 
@@ -13,6 +14,7 @@ namespace {
 
 class SimpleStorage : public hal::Storage {
 public:
+    bool failWrites = false;
     bool exists(const std::string& p) const override { return files.count(p) > 0; }
     bool mkdirs(const std::string&) override { return true; }
     bool readFile(const std::string& p, std::string& out) const override {
@@ -22,6 +24,7 @@ public:
         return true;
     }
     bool writeFile(const std::string& p, std::string_view data) override {
+        if (failWrites) return false;
         files[p] = std::string(data);
         return true;
     }
@@ -122,4 +125,60 @@ TEST_CASE(desk_and_stats_render_cleanly_when_clock_unsynced) {
     StatsApp stats;
     stats.render(ctx, fb2);
     CHECK(!fb2.dirtyRect().empty());
+}
+
+TEST_CASE(writer_keeps_failed_draft_until_retry) {
+    SimpleStorage storage;
+    storage.failWrites = true;
+    hal::Platform platform{};
+    platform.storage = &storage;
+    StateStore state;
+    MumeezOS os(platform, state);
+    auto app = std::make_unique<WriterApp>();
+    auto* writer = app.get();
+    os.registerApp(std::move(app));
+    os.start(AppId::Writer);
+    os.handleEvent({hal::EventType::KeyPress, hal::KeyCode::Character, {}, "Z"});
+    CHECK(writer->document().isDirty());
+    os.handleEvent({hal::EventType::MenuLong});
+    os.enterSleep();
+    CHECK(!os.isSleeping());
+    CHECK(os.activeAppId() == AppId::Writer);
+    storage.failWrites = false;
+    os.handleEvent({hal::EventType::RockerPush});
+    CHECK(!writer->document().isDirty());
+    CHECK_EQ(storage.files[writer->currentNotePath()], "Z");
+    os.switchTo(AppId::Launcher);
+    os.switchTo(AppId::Writer, state.lastNote());
+    CHECK_EQ(writer->document().cursorCol(), 1);
+}
+
+TEST_CASE(writer_requires_explicit_confirmation_to_discard_failed_edits) {
+    SimpleStorage storage;
+    const std::string path = "/notes/original.md";
+    storage.files[path] = "Saved";
+    hal::Platform platform{};
+    platform.storage = &storage;
+    StateStore state;
+    MumeezOS os(platform, state);
+    auto app = std::make_unique<WriterApp>();
+    auto* writer = app.get();
+    os.registerApp(std::move(app));
+    os.switchTo(AppId::Writer, path);
+    storage.failWrites = true;
+    using E = hal::EventType;
+    os.handleEvent({E::KeyPress, hal::KeyCode::Character, {}, "Z"});
+    os.handleEvent({E::Exit});
+    CHECK(os.activeAppId() == AppId::Writer);
+    CHECK(!os.activeWantsTextInput());
+    os.handleEvent({E::Exit});
+    CHECK(os.activeWantsTextInput());
+    CHECK(writer->document().isDirty());
+    os.handleEvent({E::Exit});
+    os.handleEvent({E::MenuShort});
+    CHECK(os.activeAppId() == AppId::Launcher);
+    CHECK_EQ(storage.files[path], "Saved");
+    CHECK(!writer->document().isDirty());
+    os.enterSleep();
+    CHECK(os.isSleeping());
 }

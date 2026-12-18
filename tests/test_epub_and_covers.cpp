@@ -2,6 +2,7 @@
 #include "epub/cover_cache.h"
 #include "epub/epub_reader.h"
 #include "hal/hal.h"
+#include "apps/reader/reader_app.h"
 
 #include <zlib.h>
 
@@ -213,4 +214,111 @@ TEST_CASE(epub_handles_corrupted_zip_and_missing_cover) {
     CHECK(nc.open(storage, "/books/nocover.epub"));
     CachedCover cov;
     CHECK(!CoverCache::ensureCover(storage, nc, cov));
+}
+
+TEST_CASE(reader_skips_images_and_keeps_distinct_marks) {
+    MemStorage storage;
+    storage.writeFile("/books/test.epub", buildStoredZip({
+        {"META-INF/container.xml", R"(<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>)"},
+        {"content.opf", R"(<package><manifest><item id="i" href="i.xhtml"/><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="i"/><itemref idref="a"/><itemref idref="i"/><itemref idref="b"/><itemref idref="i"/></spine></package>)"},
+        {"i.xhtml", "<html><body><img src='cover.png'/></body></html>"},
+        {"a.xhtml", "<html><body>First</body></html>"},
+        {"b.xhtml", "<html><body>Second</body></html>"}
+    }));
+    AppContext ctx{};
+    StateStore state;
+    ctx.state = &state;
+    ctx.platform.storage = &storage;
+    ReaderApp reader;
+    reader.onEnter(ctx, "/books/test.epub");
+    CHECK(!reader.isInLibrary());
+    CHECK_EQ(reader.currentProgress().spineIndex, 1);
+    using E = hal::EventType;
+    auto press = [&](E key) { reader.onEvent(ctx, {key}); };
+    auto mark = [&] {
+        press(E::MenuShort);
+        for (int i = 0; i < 5; ++i) press(E::RockerDown);
+        press(E::RockerPush);
+        press(E::Exit);
+    };
+    mark();
+    press(E::RockerDown);
+    CHECK_EQ(reader.currentProgress().spineIndex, 3);
+    mark();
+    press(E::RockerDown);
+    CHECK_EQ(reader.currentProgress().spineIndex, 3);
+    press(E::RockerUp);
+    CHECK_EQ(reader.currentProgress().spineIndex, 1);
+    state.loadAll(storage);
+    CHECK_EQ(state.getBookProgress("/books/test.epub").bookmarks.size(), 2u);
+}
+
+TEST_CASE(zip_decodes_raw_deflate_and_checks_declared_length) {
+    // A raw DEFLATE stream for "Hello", including the final zero byte.
+    auto archive = buildStoredZip({{"test", std::string("\xf3\x48\xcd\xc9\xc9\x07\x00", 7)}});
+    const auto central = archive.find("PK\x01\x02");
+    CHECK(central != std::string::npos);
+    archive[8] = archive[central + 10] = 8;
+    archive[22] = archive[central + 24] = 5;
+    ZipReader reader;
+    std::string out;
+    CHECK(reader.openFromBuffer(archive));
+    CHECK(reader.extractEntry("test", out));
+    CHECK_EQ(out, "Hello");
+    archive[22] = archive[central + 24] = 6;
+    CHECK(reader.openFromBuffer(archive));
+    CHECK(!reader.extractEntry("test", out));
+    CHECK(out.empty());
+}
+
+TEST_CASE(epub_toc_parses_ncx_titles_and_reader_jumps_via_contents) {
+    MemStorage storage;
+    storage.writeFile("/books/toc.epub", buildStoredZip({
+        {"META-INF/container.xml", R"(<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>)"},
+        {"OEBPS/content.opf",
+         R"(<package><manifest>)"
+         R"(<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>)"
+         R"(<item id="c1" href="ch1.xhtml"/><item id="c2" href="ch2.xhtml"/><item id="c3" href="ch3.xhtml"/>)"
+         R"(</manifest><spine toc="ncx"><itemref idref="c1"/><itemref idref="c2"/><itemref idref="c3"/></spine></package>)"},
+        {"OEBPS/toc.ncx",
+         R"(<ncx><navMap>)"
+         R"(<navPoint id="p1"><navLabel><text>Prologue</text></navLabel><content src="ch1.xhtml"/></navPoint>)"
+         R"(<navPoint id="p2"><navLabel><text>The Storm</text></navLabel><content src="ch2.xhtml#sec1"/></navPoint>)"
+         R"(<navPoint id="p3"><navLabel><text>Epilogue</text></navLabel><content src="ch3.xhtml"/></navPoint>)"
+         R"(</navMap></ncx>)"},
+        {"OEBPS/ch1.xhtml", "<html><body><p>Start.</p></body></html>"},
+        {"OEBPS/ch2.xhtml", "<html><body><p>Middle.</p></body></html>"},
+        {"OEBPS/ch3.xhtml", "<html><body><p>End.</p></body></html>"},
+    }));
+
+    EpubReader epub;
+    CHECK(epub.open(storage, "/books/toc.epub"));
+    CHECK_EQ(epub.toc().size(), 3u);
+    CHECK_EQ(epub.toc()[0].title, std::string("Prologue"));
+    CHECK_EQ(epub.toc()[1].title, std::string("The Storm"));
+    CHECK_EQ(epub.toc()[2].title, std::string("Epilogue"));
+
+    AppContext ctx{};
+    StateStore state;
+    ctx.state = &state;
+    ctx.platform.storage = &storage;
+    ReaderApp reader;
+    reader.onEnter(ctx, "/books/toc.epub");
+    CHECK_EQ(reader.currentProgress().spineIndex, 0);
+
+    using E = hal::EventType;
+    auto press = [&](E key) { reader.onEvent(ctx, {key}); };
+    // Open drawer, move to item 6 (Contents), press Push
+    press(E::MenuShort);
+    for (int i = 0; i < 6; ++i) press(E::RockerDown);
+    press(E::RockerPush);
+    CHECK(reader.isInToc());
+    CHECK(!reader.isDrawerOpen());
+
+    // Select 3rd chapter (Epilogue) and jump
+    press(E::RockerDown);
+    press(E::RockerDown);
+    press(E::RockerPush);
+    CHECK(!reader.isInToc());
+    CHECK_EQ(reader.currentProgress().spineIndex, 2);
 }

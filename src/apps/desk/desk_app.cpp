@@ -46,10 +46,8 @@ void DeskApp::render(const AppContext& ctx, Framebuffer& fb) {
 
     if (ctx.platform.clock && ctx.platform.clock->isSynced()) {
         auto dt = ctx.platform.clock->now();
-        char timeBuf[16];
-        std::snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", dt.hour, dt.minute);
-        drawText(fb, h1, px, 48, timeBuf);
-        drawText(fb, sm, px, 84, StateStore::formatDateYmd(dt) + " · Mazatlán");
+        drawText(fb, h1, px, 48, StateStore::formatTime12h(dt));
+        drawText(fb, sm, px, 84, StateStore::formatDateUs(dt) + " · Mazatlán");
     } else {
         drawText(fb, med, px, 54, "Time unsynced");
         drawText(fb, sm, px, 84, "Set time in Settings or Wi-Fi");

@@ -86,30 +86,54 @@ std::vector<int> extractJsonIntArray(const std::string& line, const std::string&
 }
 
 const char* fontToStr(FontFamily f) {
+    if (f == FontFamily::Atkinson) return "atkinson";
     if (f == FontFamily::Sans) return "sans";
     if (f == FontFamily::Mono) return "mono";
     return "serif";
 }
 FontFamily strToFont(const std::string& s) {
+    if (s == "atkinson") return FontFamily::Atkinson;
     if (s == "sans") return FontFamily::Sans;
     if (s == "mono") return FontFamily::Mono;
     return FontFamily::Serif;
 }
 
 const char* sizeToStr(FontSize s) {
-    if (s == FontSize::Small) return "small";
-    if (s == FontSize::Large) return "large";
-    return "medium";
+    if (s == FontSize::Pt6) return "6pt";
+    if (s == FontSize::Pt10) return "10pt";
+    return "8pt";
 }
 FontSize strToSize(const std::string& s) {
-    if (s == "small") return FontSize::Small;
-    if (s == "large") return FontSize::Large;
-    return FontSize::Medium;
+    if (s == "6pt" || s == "small") return FontSize::Pt6;
+    if (s == "10pt" || s == "12pt" || s == "large") return FontSize::Pt10;
+    // Default and retired 14 pt / medium settings map to 8 pt.
+    return FontSize::Pt8;
 }
 
 }  // namespace
 
+static bool validRecent(const std::string& path, bool book) {
+    return path.rfind(book ? "/books/" : "/notes/", 0) == 0 &&
+           path.find("/../") == std::string::npos && path.find('\\') == std::string::npos &&
+           path.back() != '/' && path.substr(path.rfind('/') + 1) != "..";
+}
+
+void StateStore::remember(hal::Storage& storage, const std::string& path, bool book) {
+    auto& recent = book ? lastBook_ : lastNote_;
+    if (recent == path || !validRecent(path, book)) return;
+    recent = path;
+    storage.mkdirs("/state");
+    storage.writeFile("/state/recent.json", "{\"book\":\"" + jsonEscape(lastBook_) +
+                      "\",\"note\":\"" + jsonEscape(lastNote_) + "\"}\n");
+}
+
 bool StateStore::loadAll(const hal::Storage& storage) {
+    std::string recent;
+    storage.readFile("/state/recent.json", recent);
+    lastBook_ = extractJsonString(recent, "book");
+    lastNote_ = extractJsonString(recent, "note");
+    if (!validRecent(lastBook_, true)) lastBook_.clear();
+    if (!validRecent(lastNote_, false)) lastNote_.clear();
     reading_.clear();
     sessions_.clear();
 
@@ -137,12 +161,17 @@ bool StateStore::loadAll(const hal::Storage& storage) {
             BookProgress bp;
             bp.spineIndex = extractJsonInt(line, "spine", 0);
             bp.charOffset = extractJsonInt(line, "offset", 0);
-            bp.bookmarks = extractJsonIntArray(line, "bookmarks");
+            auto offsets = extractJsonIntArray(line, "bookmarks");
+            auto chapters = extractJsonIntArray(line, "bookmarkChapters");
+            for (size_t i = 0; i < offsets.size(); ++i) {
+                bp.bookmarks.emplace_back(i < chapters.size() ? chapters[i] : bp.spineIndex, offsets[i]);
+            }
             bp.hasCustomTypo = extractJsonBool(line, "customTypo", false);
             bp.typo.font = strToFont(extractJsonString(line, "font"));
             bp.typo.size = strToSize(extractJsonString(line, "size"));
             bp.typo.lineSpacing = extractJsonInt(line, "spacing", 1);
             bp.typo.margin = extractJsonInt(line, "margin", 1);
+            bp.typo.wordFocus = extractJsonBool(line, "wordFocus", false);
             bp.typo.focusedMode = extractJsonBool(line, "focused", false);
             reading_[path] = std::move(bp);
         }
@@ -160,6 +189,7 @@ bool StateStore::loadAll(const hal::Storage& storage) {
             rs.bookPath = extractJsonString(line, "book");
             rs.pagesTurned = extractJsonInt(line, "pages", 0);
             rs.minutes = extractJsonInt(line, "minutes", 0);
+            rs.remainderMs = std::clamp(extractJsonInt(line, "remainderMs", 0), 0, 59999);
             sessions_.push_back(std::move(rs));
         }
     }
@@ -198,11 +228,17 @@ bool StateStore::saveReading(hal::Storage& storage) const {
             << "\",\"size\":\"" << sizeToStr(bp.typo.size)
             << "\",\"spacing\":" << bp.typo.lineSpacing
             << ",\"margin\":" << bp.typo.margin
+            << ",\"wordFocus\":" << (bp.typo.wordFocus ? "true" : "false")
             << ",\"focused\":" << (bp.typo.focusedMode ? "true" : "false")
             << ",\"bookmarks\":[";
         for (size_t i = 0; i < bp.bookmarks.size(); ++i) {
             if (i > 0) oss << ",";
-            oss << bp.bookmarks[i];
+            oss << bp.bookmarks[i].second;
+        }
+        oss << "],\"bookmarkChapters\":[";
+        for (size_t i = 0; i < bp.bookmarks.size(); ++i) {
+            if (i > 0) oss << ",";
+            oss << bp.bookmarks[i].first;
         }
         oss << "]}" << (++idx < reading_.size() ? "," : "") << "\n";
     }
@@ -219,7 +255,7 @@ bool StateStore::saveStats(hal::Storage& storage) const {
         oss << "  {\"date\":\"" << jsonEscape(s.dateYmd)
             << "\",\"book\":\"" << jsonEscape(s.bookPath)
             << "\",\"pages\":" << s.pagesTurned
-            << ",\"minutes\":" << s.minutes << "}"
+            << ",\"minutes\":" << s.minutes << ",\"remainderMs\":" << s.remainderMs << "}"
             << (i + 1 < sessions_.size() ? "," : "") << "\n";
     }
     oss << "]\n";
@@ -246,15 +282,19 @@ void StateStore::recordReadingActivity(
     const std::string& dateYmd,
     const std::string& bookPath,
     int pagesDelta,
-    int minutesDelta) {
+    int minutesDelta, uint32_t elapsedMs) {
+    minutesDelta += elapsedMs / 60000;
+    int remainder = elapsedMs % 60000;
     for (auto& s : sessions_) {
         if (s.dateYmd == dateYmd && s.bookPath == bookPath) {
             s.pagesTurned += pagesDelta;
-            s.minutes += minutesDelta;
+            s.remainderMs += remainder;
+            s.minutes += minutesDelta + s.remainderMs / 60000;
+            s.remainderMs %= 60000;
             return;
         }
     }
-    sessions_.push_back(ReadingSession{dateYmd, bookPath, pagesDelta, minutesDelta});
+    sessions_.push_back(ReadingSession{dateYmd, bookPath, pagesDelta, minutesDelta, remainder});
 }
 
 int StateStore::totalPagesRead() const {
@@ -280,6 +320,27 @@ int StateStore::currentStreakDays(const std::string& todayYmd) const {
 std::string StateStore::formatDateYmd(const hal::DateTime& dt) {
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", dt.year, dt.month, dt.day);
+    return std::string(buf);
+}
+
+std::string StateStore::formatDateUs(const hal::DateTime& dt) {
+    static const char* kMonths[12] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+    const char* mon = (dt.month >= 1 && dt.month <= 12) ? kMonths[dt.month - 1] : "???";
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "%s %d, %04d", mon, dt.day, dt.year);
+    return std::string(buf);
+}
+
+std::string StateStore::formatTime12h(const hal::DateTime& dt) {
+    int hour24 = ((dt.hour % 24) + 24) % 24;
+    int hour12 = hour24 % 12;
+    if (hour12 == 0) hour12 = 12;
+    const char* period = (hour24 >= 12) ? "PM" : "AM";
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%d:%02d %s", hour12, dt.minute, period);
     return std::string(buf);
 }
 

@@ -81,10 +81,25 @@ int main(int argc, char** argv) {
         {"sans_bold_h1",  "Helvetica Bold 26",   "HelveticaNeue-Bold", 26.0, 114},
         {"sans_display",  "Helvetica Bold 46",   "HelveticaNeue-Bold", 46.0, 112},
         {"sans_ital_md",  "Helvetica Italic 17", "HelveticaNeue-Italic",17.0, 120},
+        // CrowPanel 5.79, 0.1755 mm pitch, approximately two pixels per point.
+        {"serif_6pt", "Georgia 6 pt", "Georgia", 12.0, 118},
+        {"serif_8pt", "Georgia 8 pt", "Georgia", 16.0, 118},
+        {"serif_10pt", "Georgia 10 pt", "Georgia", 20.0, 118},
+        {"sans_6pt", "Helvetica 6 pt", "HelveticaNeue", 12.0, 120},
+        {"sans_8pt", "Helvetica 8 pt", "HelveticaNeue", 16.0, 120},
+        {"sans_10pt", "Helvetica 10 pt", "HelveticaNeue", 20.0, 120},
+        {"atkinson_6pt", "Atkinson Hyperlegible 6 pt", "Atkinson", 12.0, 112},
+        {"atkinson_8pt", "Atkinson Hyperlegible 8 pt", "Atkinson", 16.0, 112},
+        {"atkinson_10pt", "Atkinson Hyperlegible 10 pt", "Atkinson", 20.0, 112},
         {"mono_reg_sm",   "Menlo Regular 13",    "Menlo-Regular",      13.0, 118},
         {"mono_reg_md",   "Menlo Regular 15",    "Menlo-Regular",      15.0, 118},
     };
 
+    auto provider = CGDataProviderCreateWithFilename("assets/atkinson/Atkinson.ttf");
+    if (!provider) return 1;
+    auto atkinson = CGFontCreateWithDataProvider(provider);
+    CGDataProviderRelease(provider);
+    if (!atkinson) return 1;
     auto cps = buildCodepoints();
     std::ofstream out(argv[1]);
     if (!out) {
@@ -100,7 +115,9 @@ int main(int argc, char** argv) {
 
     for (const auto& spec : specs) {
         CFStringRef name = CFStringCreateWithCString(kCFAllocatorDefault, spec.postscriptName.c_str(), kCFStringEncodingUTF8);
-        CTFontRef ctFont = CTFontCreateWithName(name, spec.sizePx, nullptr);
+        CTFontRef ctFont = spec.postscriptName == "Atkinson"
+            ? CTFontCreateWithGraphicsFont(atkinson, spec.sizePx, nullptr, nullptr)
+            : CTFontCreateWithName(name, spec.sizePx, nullptr);
         CFRelease(name);
 
         int ascent = static_cast<int>(std::ceil(CTFontGetAscent(ctFont)));
@@ -205,6 +222,7 @@ int main(int argc, char** argv) {
             << "    " << spec.id << "_glyphs, " << glyphs.size() << ", " << spec.id << "_bmp\n};\n\n";
     }
 
+    CGFontRelease(atkinson);
     CGColorSpaceRelease(cs);
     out << "}  // namespace eink::fonts\n";
     return 0;

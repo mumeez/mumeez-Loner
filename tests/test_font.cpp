@@ -55,3 +55,39 @@ TEST_CASE(font_measure_and_draw_within_bounds) {
     CHECK(fb.dirtyRect().x >= 18);
     CHECK(fb.dirtyRect().x + fb.dirtyRect().w <= 102);
 }
+
+TEST_CASE(focus_boldens_only_the_word_start_without_reflow) {
+    for (auto size : {FontSize::Pt6, FontSize::Pt8, FontSize::Pt10}) {
+        const auto& font = getFont(FontFamily::Atkinson, FontWeight::Regular, size);
+        CHECK(std::strstr(font.name, "Atkinson") != nullptr);
+        Framebuffer plain, focus;
+        auto width = drawText(plain, font, 0, 0, "Élan, tide");
+        CHECK_EQ(drawText(focus, font, 0, 0, "Élan, tide", -1, true), width);
+        int added = 0;
+        for (int y = 0; y < font.lineHeight; ++y) {
+            for (int x = 0; x < width; ++x) {
+                if (plain.getPixel(x,y) == focus.getPixel(x,y)) continue;
+                CHECK(focus.getPixel(x,y));
+                CHECK(x <= measureText(font, "Él") ||
+                      (x >= measureText(font, "Élan, ") && x <= measureText(font, "Élan, ti")));
+                ++added;
+            }
+        }
+        CHECK(added > 0);
+    }
+}
+
+TEST_CASE(reader_cycles_three_point_sizes_in_each_family) {
+    CHECK(nextReadingSize(FontSize::Pt6) == FontSize::Pt8);
+    CHECK(nextReadingSize(FontSize::Pt8) == FontSize::Pt10);
+    CHECK(nextReadingSize(FontSize::Pt10) == FontSize::Pt6);
+    for (auto family : {FontFamily::Serif, FontFamily::Sans, FontFamily::Atkinson}) {
+        int previous = 0;
+        for (auto size : {FontSize::Pt6, FontSize::Pt8, FontSize::Pt10}) {
+            const auto& font = getFont(family, FontWeight::Regular, size);
+            CHECK(std::strstr(font.name, readingSizeName(size)) != nullptr);
+            CHECK(font.lineHeight > previous);
+            previous = font.lineHeight;
+        }
+    }
+}

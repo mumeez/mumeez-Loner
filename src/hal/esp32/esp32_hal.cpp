@@ -4,13 +4,22 @@
 
 #include <Arduino.h>
 #include <SD.h>
+#include <SPI.h>
 #include <esp_sleep.h>
 #include <sys/time.h>
 
 namespace eink::esp32 {
 
+namespace {
+SPIClass gSdSpi(HSPI);
+}
+
 bool Esp32Storage::init() {
-    return SD.begin(CrowPanelPins::kSdCs);
+    pinMode(CrowPanelPins::kSdPwr, OUTPUT);
+    digitalWrite(CrowPanelPins::kSdPwr, HIGH);
+    delay(20);
+    gSdSpi.begin(CrowPanelPins::kSdClk, CrowPanelPins::kSdMiso, CrowPanelPins::kSdMosi, CrowPanelPins::kSdCs);
+    return SD.begin(CrowPanelPins::kSdCs, gSdSpi);
 }
 
 bool Esp32Storage::exists(const std::string& path) const {
@@ -18,25 +27,40 @@ bool Esp32Storage::exists(const std::string& path) const {
 }
 
 bool Esp32Storage::mkdirs(const std::string& path) {
+    if (path.empty() || path == "/") return true;
     if (SD.exists(path.c_str())) return true;
-    return SD.mkdir(path.c_str());
+    std::string cur;
+    for (size_t i = 0; i < path.size(); ++i) {
+        cur.push_back(path[i]);
+        if (path[i] == '/' && cur.size() > 1) {
+            std::string sub = cur.substr(0, cur.size() - 1);
+            if (!SD.exists(sub.c_str())) SD.mkdir(sub.c_str());
+        }
+    }
+    return SD.exists(path.c_str()) || SD.mkdir(path.c_str());
 }
 
 bool Esp32Storage::readFile(const std::string& path, std::string& out) const {
     File f = SD.open(path.c_str(), FILE_READ);
     if (!f) return false;
     out.resize(f.size());
-    f.readBytes(out.data(), out.size());
+    size_t count = f.readBytes(out.data(), out.size());
     f.close();
-    return true;
+    return count == out.size();
 }
 
 bool Esp32Storage::writeFile(const std::string& path, std::string_view data) {
+    size_t slash = path.rfind('/');
+    if (slash != std::string::npos && slash > 0) {
+        mkdirs(path.substr(0, slash));
+    }
     File f = SD.open(path.c_str(), FILE_WRITE);
     if (!f) return false;
-    f.write(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+    size_t count = f.write(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+    f.flush();
+    bool ok = count == data.size() && !f.getWriteError();
     f.close();
-    return true;
+    return ok;
 }
 
 bool Esp32Storage::removeFile(const std::string& path) {

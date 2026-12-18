@@ -28,7 +28,7 @@ public:
     const BookMeta& meta() const { return meta_; }
     const std::vector<TocEntry>& toc() const { return toc_; }
     int spineCount() const { return static_cast<int>(spinePaths_.size()); }
-    std::string extractChapterText(int spineIndex) const;
+    std::string extractChapterText(int spineIndex, bool* extracted = nullptr) const;
     bool extractCoverBytes(std::string& outBytes) const;
 
     static std::string stripXhtmlToPlainText(std::string_view xhtml);

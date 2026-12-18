@@ -1,7 +1,13 @@
 #include "epub/cover_cache.h"
 #include "gfx/dither.h"
 
-#include <zlib.h>
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO
+#define STBI_MAX_DIMENSIONS 4096
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+#include <memory>
 
 #include <algorithm>
 #include <cmath>
@@ -12,13 +18,6 @@ namespace eink::epub {
 
 namespace {
 
-uint32_t readBE32(const uint8_t* p) {
-    return (static_cast<uint32_t>(p[0]) << 24) |
-           (static_cast<uint32_t>(p[1]) << 16) |
-           (static_cast<uint32_t>(p[2]) << 8) |
-           static_cast<uint32_t>(p[3]);
-}
-
 uint64_t fnv1a64(std::string_view s) {
     uint64_t h = 14695981039346656037ULL;
     for (unsigned char c : s) {
@@ -26,107 +25,6 @@ uint64_t fnv1a64(std::string_view s) {
         h *= 1099511628211ULL;
     }
     return h;
-}
-
-uint8_t paeth(uint8_t a, uint8_t b, uint8_t c) {
-    int p = static_cast<int>(a) + static_cast<int>(b) - static_cast<int>(c);
-    int pa = std::abs(p - a);
-    int pb = std::abs(p - b);
-    int pc = std::abs(p - c);
-    if (pa <= pb && pa <= pc) return a;
-    if (pb <= pc) return b;
-    return c;
-}
-
-// Lightweight portable 8-bit PNG decoder (Grayscale, RGB, RGBA, Gray+Alpha) -> 8-bit grayscale
-bool decodePngToGray(const std::string& bytes, std::vector<uint8_t>& outGray, int& outW, int& outH) {
-    static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    if (bytes.size() < 33 || std::memcmp(bytes.data(), kSig, 8) != 0) return false;
-
-    const auto* p = reinterpret_cast<const uint8_t*>(bytes.data());
-    size_t pos = 8;
-    int w = 0, h = 0;
-    uint8_t bitDepth = 0, colorType = 0;
-    std::vector<uint8_t> idat;
-
-    while (pos + 12 <= bytes.size()) {
-        uint32_t len = readBE32(p + pos);
-        uint32_t type = readBE32(p + pos + 4);
-        if (pos + 12 + len > bytes.size()) return false;
-        const uint8_t* chunk = p + pos + 8;
-
-        if (type == 0x49484452u && len >= 13) {  // IHDR
-            w = static_cast<int>(readBE32(chunk));
-            h = static_cast<int>(readBE32(chunk + 4));
-            bitDepth = chunk[8];
-            colorType = chunk[9];
-            uint8_t interlace = chunk[12];
-            if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || bitDepth != 8 || interlace != 0) {
-                return false;
-            }
-        } else if (type == 0x49444154u) {  // IDAT
-            idat.insert(idat.end(), chunk, chunk + len);
-        } else if (type == 0x49454E44u) {  // IEND
-            break;
-        }
-        pos += 12 + len;
-    }
-
-    int bpp = 0;
-    if (colorType == 0) bpp = 1;       // Gray
-    else if (colorType == 2) bpp = 3;  // RGB
-    else if (colorType == 4) bpp = 2;  // Gray+Alpha
-    else if (colorType == 6) bpp = 4;  // RGBA
-    else return false;
-
-    size_t stride = static_cast<size_t>(w) * bpp;
-    size_t rawSize = (stride + 1) * static_cast<size_t>(h);
-    if (rawSize == 0 || rawSize > 32 * 1024 * 1024) return false;
-
-    std::vector<uint8_t> raw(rawSize);
-    uLongf destLen = static_cast<uLongf>(rawSize);
-    if (uncompress(raw.data(), &destLen, idat.data(), static_cast<uLong>(idat.size())) != Z_OK) {
-        return false;
-    }
-
-    std::vector<uint8_t> prevRow(stride, 0);
-    std::vector<uint8_t> curRow(stride, 0);
-    outGray.resize(static_cast<size_t>(w * h));
-    outW = w;
-    outH = h;
-
-    for (int y = 0; y < h; ++y) {
-        const uint8_t* src = raw.data() + static_cast<size_t>(y) * (stride + 1);
-        uint8_t filter = src[0];
-        for (size_t i = 0; i < stride; ++i) {
-            uint8_t x = src[1 + i];
-            uint8_t a = (i >= static_cast<size_t>(bpp)) ? curRow[i - bpp] : 0;
-            uint8_t b = prevRow[i];
-            uint8_t c = (i >= static_cast<size_t>(bpp)) ? prevRow[i - bpp] : 0;
-            switch (filter) {
-                case 0: curRow[i] = x; break;
-                case 1: curRow[i] = static_cast<uint8_t>(x + a); break;
-                case 2: curRow[i] = static_cast<uint8_t>(x + b); break;
-                case 3: curRow[i] = static_cast<uint8_t>(x + ((a + b) >> 1)); break;
-                case 4: curRow[i] = static_cast<uint8_t>(x + paeth(a, b, c)); break;
-                default: return false;
-            }
-        }
-        for (int x = 0; x < w; ++x) {
-            uint8_t luma = 255;
-            if (colorType == 0 || colorType == 4) {
-                luma = curRow[static_cast<size_t>(x * bpp)];
-            } else {
-                uint8_t r = curRow[static_cast<size_t>(x * bpp)];
-                uint8_t g = curRow[static_cast<size_t>(x * bpp + 1)];
-                uint8_t b = curRow[static_cast<size_t>(x * bpp + 2)];
-                luma = static_cast<uint8_t>((77 * r + 150 * g + 29 * b) >> 8);
-            }
-            outGray[static_cast<size_t>(y * w + x)] = luma;
-        }
-        prevRow.swap(curRow);
-    }
-    return true;
 }
 
 }  // namespace
@@ -145,7 +43,7 @@ bool CoverCache::loadCached(const hal::Storage& storage, const std::string& book
     int w = p[0] | (p[1] << 8);
     int h = p[2] | (p[3] << 8);
     size_t expected = 4 + static_cast<size_t>(((w + 7) / 8) * h);
-    if (w <= 0 || h <= 0 || raw.size() != expected) return false;
+    if (w <= 0 || h <= 0 || w > 96 || h > 144 || raw.size() != expected) return false;
     out.width = w;
     out.height = h;
     out.bits.assign(p + 4, p + raw.size());
@@ -165,17 +63,39 @@ bool CoverCache::ensureCover(
     std::string coverBytes;
     if (!epub.extractCoverBytes(coverBytes)) return false;
 
-    std::vector<uint8_t> gray;
-    int srcW = 0, srcH = 0;
-    if (!decodePngToGray(coverBytes, gray, srcW, srcH)) {
-        return false;
+    const auto* bytes = reinterpret_cast<const stbi_uc*>(coverBytes.data());
+    int length = static_cast<int>(coverBytes.size());
+    int srcW = 0, srcH = 0, channels = 0;
+    if (!stbi_info_from_memory(bytes, length, &srcW, &srcH, &channels) ||
+        srcW <= 0 || srcH <= 0 || srcW > 4096 || srcH > 4096 ||
+        thumbW <= 0 || thumbH <= 0 || thumbW > 96 || thumbH > 144) return false;
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> gray(
+        stbi_load_from_memory(bytes, length, &srcW, &srcH, &channels, 1), stbi_image_free);
+    if (!gray) return false;
+
+    // Average source pixels before thresholding so fine strokes survive reduction.
+    if (srcW >= 2 * thumbW && srcH >= 2 * thumbH) {
+        for (int y = 0; y < thumbH; ++y) {
+            int top = y * srcH / thumbH, bottom = (y + 1) * srcH / thumbH;
+            for (int x = 0; x < thumbW; ++x) {
+                int left = x * srcW / thumbW, right = (x + 1) * srcW / thumbW;
+                uint64_t sum = 0;
+                for (int row = top; row < bottom; ++row)
+                    for (int col = left; col < right; ++col)
+                        sum += gray.get()[row * srcW + col];
+                auto avg = sum / ((bottom - top) * (right - left));
+                gray.get()[y * thumbW + x] = static_cast<uint8_t>(std::sqrt(avg * 255.0));
+            }
+        }
+        srcW = thumbW;
+        srcH = thumbH;
     }
 
     int rowBytes = (thumbW + 7) / 8;
     out.width = thumbW;
     out.height = thumbH;
     out.bits.assign(static_cast<size_t>(rowBytes * thumbH), 0);
-    ditherGrayToPacked1Bit(gray.data(), srcW, srcH, out.bits.data(), thumbW, thumbH, DitherMode::Atkinson);
+    ditherGrayToPacked1Bit(gray.get(), srcW, srcH, out.bits.data(), thumbW, thumbH, DitherMode::Atkinson);
 
     storage.mkdirs("/state/covers");
     std::string serialized;

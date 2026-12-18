@@ -10,22 +10,23 @@
 namespace eink {
 
 struct BookTypography {
-    FontFamily font = FontFamily::Serif;
-    FontSize size = FontSize::Medium;
-    int lineSpacing = 1;  // 0 = Compact, 1 = Normal, 2 = Relaxed
-    int margin = 1;       // 0 = Narrow, 1 = Medium, 2 = Wide
-    bool focusedMode = false;
+    FontFamily font = FontFamily::Atkinson;
+    FontSize size = FontSize::Pt8;
+    int lineSpacing = 0;  // 0 = Compact, 1 = Normal, 2 = Relaxed
+    int margin = 0;       // 0 = Narrow, 1 = Medium, 2 = Wide
+    bool focusedMode = false;  // Legacy footer preference
+    bool wordFocus = false;
 
     bool operator==(const BookTypography& o) const {
         return font == o.font && size == o.size && lineSpacing == o.lineSpacing &&
-               margin == o.margin && focusedMode == o.focusedMode;
+               margin == o.margin && focusedMode == o.focusedMode && wordFocus == o.wordFocus;
     }
 };
 
 struct BookProgress {
     int spineIndex = 0;
     int charOffset = 0;
-    std::vector<int> bookmarks;
+    std::vector<std::pair<int, int>> bookmarks;  // spine index, chapter byte offset
     BookTypography typo;
     bool hasCustomTypo = false;
 };
@@ -44,6 +45,7 @@ struct ReadingSession {
     std::string bookPath;
     int pagesTurned = 0;
     int minutes = 0;
+    int remainderMs = 0;
 };
 
 class StateStore {
@@ -60,14 +62,20 @@ public:
     GlobalConfig& mutableConfig() { return config_; }
 
     const std::vector<ReadingSession>& sessions() const { return sessions_; }
-    void recordReadingActivity(const std::string& dateYmd, const std::string& bookPath, int pagesDelta, int minutesDelta);
+    void recordReadingActivity(const std::string& dateYmd, const std::string& bookPath, int pagesDelta, int minutesDelta, uint32_t elapsedMs = 0);
+    void remember(hal::Storage& storage, const std::string& path, bool book);
+    const std::string& lastBook() const { return lastBook_; }
+    const std::string& lastNote() const { return lastNote_; }
     int totalPagesRead() const;
     int currentStreakDays(const std::string& todayYmd) const;
 
     static std::string nextNotePath(const hal::Storage& storage, const hal::Clock& clock);
     static std::string formatDateYmd(const hal::DateTime& dt);
+    static std::string formatDateUs(const hal::DateTime& dt);
+    static std::string formatTime12h(const hal::DateTime& dt);
 
 private:
+    std::string lastBook_, lastNote_;
     std::map<std::string, BookProgress> reading_;
     std::vector<ReadingSession> sessions_;
     GlobalConfig config_;

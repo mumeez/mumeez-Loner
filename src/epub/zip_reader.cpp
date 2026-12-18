@@ -1,6 +1,7 @@
 #include "epub/zip_reader.h"
 
-#include <zlib.h>
+#include "stb_image.h"
+#include <climits>
 
 #include <algorithm>
 #include <cstring>
@@ -90,34 +91,30 @@ bool ZipReader::extractEntry(std::string_view name, std::string& out, size_t max
     const auto* bytes = reinterpret_cast<const uint8_t*>(raw_.data());
     const size_t n = raw_.size();
     size_t lhof = found->localHeaderOffset;
-    if (lhof + 30 > n || readU32(bytes + lhof) != 0x04034B50u) return false;
+    if (lhof > n || n - lhof < 30 || readU32(bytes + lhof) != 0x04034B50u) return false;
 
     uint16_t nameLen = readU16(bytes + lhof + 26);
     uint16_t extraLen = readU16(bytes + lhof + 28);
     size_t dataOff = lhof + 30 + nameLen + extraLen;
-    if (dataOff + found->compressedSize > n) return false;
+    if (dataOff > n || found->compressedSize > n - dataOff) return false;
 
     if (found->method == 0) {
+        if (found->compressedSize != found->uncompressedSize) return false;
         out.assign(reinterpret_cast<const char*>(bytes + dataOff), found->compressedSize);
         return true;
     }
     if (found->method != 8) return false;
 
+    // EPUB entries use raw DEFLATE. Share the PNG decoder's bounded inflater.
+    if (found->compressedSize > INT_MAX || found->uncompressedSize > INT_MAX) return false;
     out.resize(found->uncompressedSize);
-    z_stream zs{};
-    zs.next_in = const_cast<Bytef*>(bytes + dataOff);
-    zs.avail_in = found->compressedSize;
-    zs.next_out = reinterpret_cast<Bytef*>(out.data());
-    zs.avail_out = found->uncompressedSize;
-
-    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) return false;
-    int rc = inflate(&zs, Z_FINISH);
-    inflateEnd(&zs);
-    if (rc != Z_STREAM_END && rc != Z_OK) {
+    int decoded = stbi_zlib_decode_noheader_buffer(
+        out.data(), static_cast<int>(out.size()), reinterpret_cast<const char*>(bytes + dataOff),
+        static_cast<int>(found->compressedSize));
+    if (decoded != static_cast<int>(out.size())) {
         out.clear();
         return false;
     }
-    out.resize(zs.total_out);
     return true;
 }
 

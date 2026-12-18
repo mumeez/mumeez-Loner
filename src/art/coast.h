@@ -9,6 +9,7 @@ namespace eink::art {
 void drawElFaroCoast(Framebuffer& fb, Rect bounds, int wavePhase = 0);
 
 // Renders the crisp pixel-art "mumeez" wordmark at (x, y) with pixel scale.
+void drawLonerWordmark(Framebuffer& fb, int x, int y, int scale);
 void drawMumeezWordmark(Framebuffer& fb, int x, int y, int scale = 2);
 
 }  // namespace eink::art

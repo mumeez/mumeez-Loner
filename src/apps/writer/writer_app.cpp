@@ -8,20 +8,28 @@
 namespace eink {
 
 void WriterApp::onEnter(const AppContext& ctx, const std::string& arg) {
+    if (doc_.isDirty() && !saveNote(ctx)) return;
     drawerOpen_ = false;
     drawerSelected_ = 0;
-    scrollY_ = 0;
     if (ctx.platform.storage) ctx.platform.storage->mkdirs("/notes");
 
-    if (!arg.empty() && ctx.platform.storage) {
-        notePath_ = arg;
+    if (!arg.empty() && arg != "new" && ctx.platform.storage) {
         std::string text;
-        if (ctx.platform.storage->readFile(notePath_, text)) {
+        if (ctx.platform.storage->readFile(arg, text)) {
+            if (arg == notePath_ && text == doc_.serialize()) return;
+            bool resume = ctx.state && ctx.state->lastNote() == arg;
+            scrollY_ = 0;
+            notePath_ = arg;
+            if (ctx.state) ctx.state->remember(*ctx.platform.storage, arg, false);
             doc_.load(text);
+            if (resume) {
+                doc_.movePageDown(doc_.lineCount());
+                doc_.moveEnd();
+            }
         } else {
-            doc_.load("");
+            newNote(ctx);
         }
-    } else if (notePath_.empty()) {
+    } else if (notePath_.empty() || arg == "new") {
         newNote(ctx);
     }
 }
@@ -31,7 +39,7 @@ void WriterApp::onExit(const AppContext& ctx) {
 }
 
 void WriterApp::newNote(const AppContext& ctx) {
-    saveNote(ctx);
+    if (!saveNote(ctx)) return;
     if (ctx.platform.storage && ctx.platform.clock) {
         notePath_ = StateStore::nextNotePath(*ctx.platform.storage, *ctx.platform.clock);
     } else {
@@ -41,13 +49,48 @@ void WriterApp::newNote(const AppContext& ctx) {
     scrollY_ = 0;
 }
 
-void WriterApp::saveNote(const AppContext& ctx) {
-    if (!ctx.platform.storage || notePath_.empty() || !doc_.isDirty()) return;
-    ctx.platform.storage->writeFile(notePath_, doc_.serialize());
+bool WriterApp::saveNote(const AppContext& ctx) {
+    if (!doc_.isDirty()) return true;
+    saveFailed_ = !ctx.platform.storage || notePath_.empty() ||
+                  !ctx.platform.storage->writeFile(notePath_, doc_.serialize());
+    if (saveFailed_) {
+        drawerOpen_ = false;
+        return false;
+    }
+    confirmDiscard_ = false;
     doc_.clearDirty();
+    if (ctx.state) ctx.state->remember(*ctx.platform.storage, notePath_, false);
+    return true;
 }
 
 bool WriterApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
+    using E = hal::EventType;
+    bool back = ev.type == E::Exit ||
+                (ev.type == E::KeyPress && ev.key == hal::KeyCode::Escape);
+    if (confirmDiscard_) {
+        if (back) confirmDiscard_ = false;
+        else if (ev.type == E::RockerPush) {
+            confirmDiscard_ = false;
+            saveNote(ctx);
+        } else if (ev.type == E::MenuShort) {
+            confirmDiscard_ = false;
+            saveFailed_ = false;
+            doc_.load("");
+            notePath_.clear();
+            ctx.navigate(AppId::Launcher);
+            return false;
+        }
+        return true;
+    }
+    if (saveFailed_ && back) {
+        drawerOpen_ = false;
+        confirmDiscard_ = true;
+        return true;
+    }
+    if (saveFailed_ && ev.type == E::RockerPush) {
+        saveNote(ctx);
+        return true;
+    }
     constexpr int kDrawerItems = 6;
     if (drawerOpen_) {
         if (ev.type == hal::EventType::Exit || ev.type == hal::EventType::MenuShort) {
@@ -158,11 +201,12 @@ void WriterApp::render(const AppContext& ctx, Framebuffer& fb) {
     // Top thin status bar
     std::string title = notePath_.empty() ? "Untitled.md" : notePath_;
     if (doc_.isDirty()) title += " *";
-    drawText(fb, boldF, 16, 6, "WRITER  " + title, 460);
 
     bool bleConnected = !ctx.platform.net || ctx.platform.net->isBleKeyboardConnected();
     std::string right = bleConnected ? "BLE OK · Ctrl+Space: [x] · Menu: F1" : "No BLE KB · Push to Pair";
+    if (saveFailed_) right = confirmDiscard_ ? "Unsaved" : "Unsaved · Push to retry · Exit for options";
     int rw = measureText(barF, right);
+    drawText(fb, boldF, 16, 6, "WRITER  " + title, kScreenWidth - rw - 48);
     drawText(fb, barF, kScreenWidth - rw - 16, 6, right);
     fb.drawHLine(16, 26, kScreenWidth - 32, true);
 
@@ -179,6 +223,13 @@ void WriterApp::render(const AppContext& ctx, Framebuffer& fb) {
     }
 
     if (drawerOpen_) renderDrawer(fb);
+    if (confirmDiscard_) {
+        int y = kScreenHeight - 68;
+        fb.fillRect(0, y, kScreenWidth, 68, false);
+        fb.drawHLine(16, y, kScreenWidth - 32, true);
+        drawText(fb, boldF, 20, y + 6, "Discard unsaved changes and leave Writer?");
+        drawText(fb, barF, 20, y + 37, "Exit to keep editing    ·    Push to retry    ·    Menu to discard and leave");
+    }
 }
 
 void WriterApp::renderDrawer(Framebuffer& fb) {

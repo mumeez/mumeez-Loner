@@ -92,6 +92,10 @@ TEST_CASE(reader_nested_folders_focused_mode_and_per_book_typography) {
     CHECK_EQ(app.currentPageIndex(), 0);
 
     // RockerPush quick-toggles Focused Reading ON without opening drawer
+    CHECK(app.currentProgress().typo.font == FontFamily::Atkinson);
+    CHECK(app.currentProgress().typo.size == FontSize::Pt8);
+    CHECK_EQ(app.currentProgress().typo.lineSpacing, 0);
+    CHECK_EQ(app.currentProgress().typo.margin, 0);
     CHECK(!app.currentProgress().typo.focusedMode);
     app.onEvent(ctx, push);
     CHECK(app.currentProgress().typo.focusedMode);
@@ -103,10 +107,21 @@ TEST_CASE(reader_nested_folders_focused_mode_and_per_book_typography) {
     app.onEvent(ctx, menu);
     CHECK(app.isDrawerOpen());
 
-    // Switch Font Family to Sans inside drawer (item 1)
+    // Switch Font Family from Atkinson -> Serif -> Sans inside drawer (item 1)
     app.onEvent(ctx, down);
     app.onEvent(ctx, push);
+    CHECK(app.currentProgress().typo.font == FontFamily::Serif);
+
+    app.onEvent(ctx, push);
     CHECK(app.currentProgress().typo.font == FontFamily::Sans);
+    app.onEvent(ctx, up);
+    int pages = app.totalPages();
+    app.onEvent(ctx, push);
+    CHECK(app.currentProgress().typo.wordFocus);
+    CHECK(app.currentProgress().typo.focusedMode);
+    CHECK_EQ(app.totalPages(), pages);
+    state.loadAll(storage);
+    CHECK(state.getBookProgress("/books/sci-fi/dune.txt").typo.wordFocus);
 
     // Exit closes drawer, stays in book
     app.onEvent(ctx, exitEv);
@@ -115,7 +130,7 @@ TEST_CASE(reader_nested_folders_focused_mode_and_per_book_typography) {
 
     // Per-book typography did not mutate /books/other.txt
     CHECK(state.getBookProgress("/books/sci-fi/dune.txt").typo.font == FontFamily::Sans);
-    CHECK(state.getBookProgress("/books/other.txt").typo.font == FontFamily::Serif);
+    CHECK(state.getBookProgress("/books/other.txt").typo.font == FontFamily::Atkinson);
 
     // Exit from book -> Library (/books/sci-fi) -> Exit -> /books -> Exit -> Launcher
     app.onEvent(ctx, exitEv);

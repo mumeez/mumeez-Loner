@@ -79,6 +79,9 @@ add_executable(mumeez_sim
     src/main_sim.cpp
 )
 target_link_libraries(mumeez_sim PRIVATE eink_core)
+if(APPLE)
+    target_link_libraries(mumeez_sim PRIVATE "-framework CoreGraphics")
+endif()
 if(TARGET SDL2::SDL2)
     target_link_libraries(mumeez_sim PRIVATE SDL2::SDL2)
 else()

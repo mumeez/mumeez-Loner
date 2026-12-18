@@ -6,6 +6,21 @@
 namespace eink {
 
 const Font& getFont(FontFamily family, FontWeight weight, FontSize size) {
+    if (size == FontSize::Pt6 || size == FontSize::Pt8 || size == FontSize::Pt10) {
+        if (family == FontFamily::Atkinson) {
+            if (size == FontSize::Pt6) return fonts::atkinson_6pt;
+            if (size == FontSize::Pt10) return fonts::atkinson_10pt;
+            return fonts::atkinson_8pt;
+        }
+        if (family == FontFamily::Sans) {
+            if (size == FontSize::Pt6) return fonts::sans_6pt;
+            if (size == FontSize::Pt10) return fonts::sans_10pt;
+            return fonts::sans_8pt;
+        }
+        if (size == FontSize::Pt6) return fonts::serif_6pt;
+        if (size == FontSize::Pt10) return fonts::serif_10pt;
+        return fonts::serif_8pt;
+    }
     if (family == FontFamily::Mono) {
         return (size == FontSize::Small) ? fonts::mono_reg_sm : fonts::mono_reg_md;
     }
@@ -112,11 +127,31 @@ int measureText(const Font& font, std::string_view utf8) {
     return width;
 }
 
-int drawText(Framebuffer& fb, const Font& font, int x, int y, std::string_view utf8, int maxWidth) {
+// Latin letters supported by the baked fonts. Keep punctuation at normal weight.
+static bool isLetter(uint32_t cp) {
+    return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
+           (cp >= 0xc0 && cp <= 0xff && cp != 0xd7 && cp != 0xf7);
+}
+
+int drawText(Framebuffer& fb, const Font& font, int x, int y, std::string_view utf8,
+             int maxWidth, bool wordFocus) {
+    bool inWord = false;
+    int boldLeft = 0;
     int curX = x;
     int baselineY = y + font.ascent;
     while (!utf8.empty()) {
         uint32_t cp = nextUtf8Codepoint(utf8);
+        if (wordFocus) {
+            bool letter = isLetter(cp);
+            if (!letter) boldLeft = 0;
+            else if (!inWord) {
+                auto rest = utf8;
+                int length = 1;
+                while (length < 7 && !rest.empty() && isLetter(nextUtf8Codepoint(rest))) ++length;
+                boldLeft = (length + 1) / 2;
+            }
+            inWord = letter;
+        }
         const Glyph* g = findGlyph(font, cp);
         if (!g) continue;
         if (maxWidth >= 0 && (curX - x) + g->xAdvance > maxWidth) {
@@ -132,10 +167,12 @@ int drawText(Framebuffer& fb, const Font& font, int x, int y, std::string_view u
                     uint8_t byte = bmp[ry * rowBytes + (rx >> 3)];
                     if (byte & (0x80 >> (rx & 7))) {
                         fb.setPixel(gx + rx, gy + ry, true);
+                        if (boldLeft > 0) fb.setPixel(gx + rx + 1, gy + ry, true);
                     }
                 }
             }
         }
+        if (boldLeft > 0) --boldLeft;
         curX += g->xAdvance;
     }
     return curX - x;

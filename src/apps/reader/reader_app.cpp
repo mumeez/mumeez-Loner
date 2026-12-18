@@ -44,12 +44,7 @@ int lineSpacingPx(int spacingLevel) {
     return 6;
 }
 
-const char* fontName(FontFamily f) { return f == FontFamily::Sans ? "Sans" : "Serif"; }
-const char* sizeName(FontSize s) {
-    if (s == FontSize::Small) return "Small";
-    if (s == FontSize::Large) return "Large";
-    return "Medium";
-}
+const char* fontName(FontFamily f) { return f == FontFamily::Atkinson ? "Atkinson" : f == FontFamily::Sans ? "Sans" : "Serif"; }
 const char* spacingName(int v) { return v <= 0 ? "Compact" : (v >= 2 ? "Relaxed" : "Normal"); }
 const char* marginName(int v) { return v <= 0 ? "Narrow" : (v >= 2 ? "Wide" : "Medium"); }
 
@@ -61,12 +56,14 @@ void ReaderApp::onEnter(const AppContext& ctx, const std::string& arg) {
     if (!arg.empty()) {
         if (openBook(ctx, arg)) return;
     }
+    onSleep(ctx);
     mode_ = Mode::Library;
     scanDirectory(ctx, currentDir_.empty() ? "/books" : currentDir_);
 }
 
 void ReaderApp::onExit(const AppContext& ctx) {
     if (mode_ == Mode::Reading) {
+        onSleep(ctx);
         saveProgress(ctx);
     }
 }
@@ -115,6 +112,10 @@ bool ReaderApp::openBook(const AppContext& ctx, const std::string& path) {
     if (isEpub_) {
         if (!epub_.open(*ctx.platform.storage, path)) return false;
         bookTitle_ = epub_.meta().title;
+        if (!ctx.platform.storage->exists(epub::CoverCache::cachePathForBook(path))) {
+            epub::CachedCover thumbnail;
+            epub::CoverCache::ensureCover(*ctx.platform.storage, epub_, thumbnail);
+        }
     } else {
         std::string raw;
         if (!ctx.platform.storage->readFile(path, raw)) return false;
@@ -131,18 +132,51 @@ bool ReaderApp::openBook(const AppContext& ctx, const std::string& path) {
 
     if (isEpub_) {
         progress_.spineIndex = std::clamp(progress_.spineIndex, 0, std::max(0, epub_.spineCount() - 1));
-        loadCurrentChapter();
+        int start = progress_.spineIndex;
+        if (!loadReadableChapter(start, 1) && !loadReadableChapter(start - 1, -1)) return false;
     }
     repaginate();
     mode_ = Mode::Reading;
     drawerOpen_ = false;
+    if (ctx.state) ctx.state->remember(*ctx.platform.storage, path, true);
+    onWake(ctx);
     return true;
 }
 
-void ReaderApp::loadCurrentChapter() {
-    if (isEpub_) {
-        chapterText_ = epub_.extractChapterText(progress_.spineIndex);
+bool ReaderApp::loadReadableChapter(int start, int direction) {
+    for (int i = start; i >= 0 && i < epub_.spineCount(); i += direction) {
+        bool extracted = false;
+        auto text = epub_.extractChapterText(i, &extracted);
+        if (!extracted) return false;
+        if (text.find_first_not_of(" \t\r\n") == std::string::npos) continue;
+        if (progress_.spineIndex != i) progress_.charOffset = 0;
+        progress_.spineIndex = i;
+        chapterText_ = std::move(text);
+        return true;
     }
+    return false;
+}
+
+void ReaderApp::onWake(const AppContext& ctx) {
+    timing_ = mode_ == Mode::Reading && ctx.platform.clock;
+    if (timing_) startedMs_ = ctx.platform.clock->millis();
+}
+
+void ReaderApp::onSleep(const AppContext& ctx) {
+    checkpoint(ctx);
+    timing_ = false;
+}
+
+void ReaderApp::checkpoint(const AppContext& ctx, int pages) {
+    if (!timing_ || !ctx.state || !ctx.platform.storage) return;
+    auto& clock = *ctx.platform.clock;
+    uint32_t now = clock.millis();
+    uint32_t elapsed = now - startedMs_;  // Arduino millis wraps at 32 bits.
+    startedMs_ = now;
+    if (!elapsed && !pages) return;
+    auto date = clock.isSynced() ? StateStore::formatDateYmd(clock.now()) : "unsynced";
+    ctx.state->recordReadingActivity(date, bookPath_, pages, 0, elapsed);
+    ctx.state->saveStats(*ctx.platform.storage);
 }
 
 void ReaderApp::repaginate() {
@@ -256,8 +290,35 @@ bool ReaderApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
         return false;
     }
 
+    if (mode_ == Mode::Toc) {
+        const auto& toc = epub_.toc();
+        if (ev.type == hal::EventType::Exit || ev.type == hal::EventType::MenuShort) {
+            mode_ = Mode::Reading;
+            return true;
+        }
+        if (ev.type == hal::EventType::RockerUp && !toc.empty()) {
+            tocSelected_ = (tocSelected_ + static_cast<int>(toc.size()) - 1) % static_cast<int>(toc.size());
+            return true;
+        }
+        if (ev.type == hal::EventType::RockerDown && !toc.empty()) {
+            tocSelected_ = (tocSelected_ + 1) % static_cast<int>(toc.size());
+            return true;
+        }
+        if (ev.type == hal::EventType::RockerPush && !toc.empty()) {
+            int target = toc[static_cast<size_t>(tocSelected_)].spineIndex;
+            if (loadReadableChapter(target, 1) || loadReadableChapter(target, -1)) {
+                progress_.charOffset = 0;
+                repaginate();
+                saveProgress(ctx);
+            }
+            mode_ = Mode::Reading;
+            return true;
+        }
+        return false;
+    }
+
     // Reading Mode — Drawer open
-    constexpr int kDrawerItems = 9;
+    constexpr int kDrawerItems = 10;
     if (drawerOpen_) {
         if (ev.type == hal::EventType::Exit || ev.type == hal::EventType::MenuShort) {
             drawerOpen_ = false;
@@ -273,22 +334,27 @@ bool ReaderApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
         }
         if (ev.type == hal::EventType::RockerPush) {
             switch (drawerSelected_) {
-                case 0:  // Focused Reading toggle
+                case 0:
+                    progress_.typo.wordFocus = !progress_.typo.wordFocus;
+                    progress_.hasCustomTypo = true;
+                    saveProgress(ctx);
+                    return true;
+                case 9:  // Hide footer
                     progress_.typo.focusedMode = !progress_.typo.focusedMode;
                     progress_.hasCustomTypo = true;
                     repaginate();
                     saveProgress(ctx);
                     return true;
-                case 1:  // Font Family
-                    progress_.typo.font = (progress_.typo.font == FontFamily::Serif) ? FontFamily::Sans : FontFamily::Serif;
+                case 1: {  // Font Family
+                    auto& family = progress_.typo.font;
+                    family = nextReadingFont(family);
                     progress_.hasCustomTypo = true;
                     repaginate();
                     saveProgress(ctx);
                     return true;
+                }
                 case 2:  // Font Size
-                    if (progress_.typo.size == FontSize::Small) progress_.typo.size = FontSize::Medium;
-                    else if (progress_.typo.size == FontSize::Medium) progress_.typo.size = FontSize::Large;
-                    else progress_.typo.size = FontSize::Small;
+                    progress_.typo.size = nextReadingSize(progress_.typo.size);
                     progress_.hasCustomTypo = true;
                     repaginate();
                     saveProgress(ctx);
@@ -306,21 +372,24 @@ bool ReaderApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
                     saveProgress(ctx);
                     return true;
                 case 5: {  // Toggle Bookmark
-                    int off = pageStarts_[static_cast<size_t>(currentPage_)];
+                    auto off = std::make_pair(progress_.spineIndex, pageStarts_[currentPage_]);
                     auto it = std::find(progress_.bookmarks.begin(), progress_.bookmarks.end(), off);
                     if (it != progress_.bookmarks.end()) progress_.bookmarks.erase(it);
                     else progress_.bookmarks.push_back(off);
                     saveProgress(ctx);
                     return true;
                 }
-                case 6:  // Next Chapter
-                    if (isEpub_ && progress_.spineIndex + 1 < epub_.spineCount()) {
-                        ++progress_.spineIndex;
-                        progress_.charOffset = 0;
-                        loadCurrentChapter();
-                        repaginate();
-                        saveProgress(ctx);
+                case 6:  // Table of Contents
+                    if (isEpub_ && !epub_.toc().empty()) {
+                        const auto& toc = epub_.toc();
+                        tocSelected_ = 0;
+                        for (int i = 0; i < static_cast<int>(toc.size()); ++i) {
+                            if (toc[static_cast<size_t>(i)].spineIndex <= progress_.spineIndex) {
+                                tocSelected_ = i;
+                            }
+                        }
                         drawerOpen_ = false;
+                        mode_ = Mode::Toc;
                     }
                     return true;
                 case 7:  // Clean Refresh
@@ -330,6 +399,7 @@ bool ReaderApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
                 case 8:  // Back to Library
                     saveProgress(ctx);
                     drawerOpen_ = false;
+                    onSleep(ctx);
                     mode_ = Mode::Library;
                     scanDirectory(ctx, currentDir_);
                     return true;
@@ -347,7 +417,7 @@ bool ReaderApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
         return true;
     }
     if (ev.type == hal::EventType::RockerPush) {
-        // Quick thumb-click toggles Focused Reading directly!
+        // Keep the rocker shortcut independent of word emphasis.
         progress_.typo.focusedMode = !progress_.typo.focusedMode;
         progress_.hasCustomTypo = true;
         repaginate();
@@ -357,22 +427,13 @@ bool ReaderApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
     if (ev.type == hal::EventType::RockerDown) {
         if (currentPage_ + 1 < static_cast<int>(pageStarts_.size())) {
             ++currentPage_;
-        } else if (isEpub_ && progress_.spineIndex + 1 < epub_.spineCount()) {
-            ++progress_.spineIndex;
-            progress_.charOffset = 0;
-            loadCurrentChapter();
+        } else if (isEpub_ && loadReadableChapter(progress_.spineIndex + 1, 1)) {
             repaginate();
         } else {
             return false;
         }
         saveProgress(ctx);
-        if (ctx.state && ctx.platform.clock && ctx.platform.storage) {
-            std::string date = ctx.platform.clock->isSynced()
-                ? StateStore::formatDateYmd(ctx.platform.clock->now())
-                : "unsynced";
-            ctx.state->recordReadingActivity(date, bookPath_, 1, 1);
-            ctx.state->saveStats(*ctx.platform.storage);
-        }
+        checkpoint(ctx, 1);
         return true;
     }
     if (ev.type == hal::EventType::RockerUp) {
@@ -381,10 +442,7 @@ bool ReaderApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
             saveProgress(ctx);
             return true;
         }
-        if (isEpub_ && progress_.spineIndex > 0) {
-            --progress_.spineIndex;
-            progress_.charOffset = 0;
-            loadCurrentChapter();
+        if (isEpub_ && loadReadableChapter(progress_.spineIndex - 1, -1)) {
             repaginate();
             currentPage_ = std::max(0, static_cast<int>(pageStarts_.size()) - 1);
             saveProgress(ctx);
@@ -394,6 +452,7 @@ bool ReaderApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
     }
     if (ev.type == hal::EventType::Exit) {
         saveProgress(ctx);
+        onSleep(ctx);
         mode_ = Mode::Library;
         scanDirectory(ctx, currentDir_);
         return true;
@@ -404,10 +463,52 @@ bool ReaderApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
 void ReaderApp::render(const AppContext& ctx, Framebuffer& fb) {
     if (mode_ == Mode::Library) {
         renderLibrary(ctx, fb);
+    } else if (mode_ == Mode::Toc) {
+        renderToc(fb);
     } else {
         renderReading(ctx, fb);
         if (drawerOpen_) renderDrawer(fb);
     }
+}
+
+void ReaderApp::renderToc(Framebuffer& fb) {
+    fb.clear(false);
+    const Font& headerF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::Small);
+    const Font& metaF = getFont(FontFamily::Sans, FontWeight::Regular, FontSize::Small);
+    const Font& itemF = getFont(FontFamily::Sans, FontWeight::Regular, FontSize::Medium);
+    const Font& selF = getFont(FontFamily::Sans, FontWeight::Bold, FontSize::Medium);
+
+    const auto& toc = epub_.toc();
+    drawText(fb, headerF, 16, 8, "CONTENTS · " + bookTitle_, kScreenWidth - 140);
+    if (!toc.empty()) {
+        std::string count = std::to_string(tocSelected_ + 1) + "/" + std::to_string(toc.size());
+        int cw = measureText(metaF, count);
+        drawText(fb, metaF, kScreenWidth - cw - 16, 8, count);
+    }
+    fb.drawHLine(16, 26, kScreenWidth - 32, true);
+
+    constexpr int kVisible = 7;
+    constexpr int kRowH = 29;
+    int total = static_cast<int>(toc.size());
+    int start = 0;
+    if (total > kVisible) {
+        start = std::clamp(tocSelected_ - kVisible / 2, 0, total - kVisible);
+    }
+    int y = 34;
+    for (int i = start; i < std::min(total, start + kVisible); ++i) {
+        bool sel = (i == tocSelected_);
+        bool current = (toc[static_cast<size_t>(i)].spineIndex == progress_.spineIndex);
+        const Font& f = sel ? selF : itemF;
+        std::string label = (current ? "• " : "  ") + toc[static_cast<size_t>(i)].title;
+        int w = drawText(fb, f, 20, y, label, kScreenWidth - 40);
+        if (sel) {
+            fb.fillRect(20, y + f.lineHeight, w, 2, true);
+        }
+        y += kRowH;
+    }
+
+    fb.drawHLine(16, kScreenHeight - 24, kScreenWidth - 32, true);
+    drawText(fb, metaF, 16, kScreenHeight - 20, "Up/Down: Browse · Push: Jump to chapter · Exit: Back");
 }
 
 void ReaderApp::renderLibrary(const AppContext&, Framebuffer& fb) {
@@ -512,7 +613,7 @@ void ReaderApp::renderReading(const AppContext& ctx, Framebuffer& fb) {
             --drawLen;
         }
         if (drawLen > 0) {
-            drawText(fb, font, mx, y, std::string_view(chapterText_.data() + lineStart, static_cast<size_t>(drawLen)), contentW);
+            drawText(fb, font, mx, y, std::string_view(chapterText_.data() + lineStart, static_cast<size_t>(drawLen)), contentW, progress_.typo.wordFocus);
         }
         if (cur == pos) ++cur;
         pos = cur;
@@ -544,7 +645,7 @@ void ReaderApp::renderReading(const AppContext& ctx, Framebuffer& fb) {
 void ReaderApp::renderDrawer(Framebuffer& fb) {
     // Sleek, box-free bottom ribbon so you can see your book typography update live above it:
     // '|' vertical separators between options and a crisp 2px underline under the active option.
-    int barH = 54;
+    int barH = 66;
     int barY = kScreenHeight - barH;
     fb.fillRect(0, barY, kScreenWidth, barH, false);
     fb.drawHLine(16, barY, kScreenWidth - 32, true);
@@ -554,37 +655,38 @@ void ReaderApp::renderDrawer(Framebuffer& fb) {
 
     bool bookmarked = !pageStarts_.empty() &&
                       std::find(progress_.bookmarks.begin(), progress_.bookmarks.end(),
-                                pageStarts_[static_cast<size_t>(currentPage_)]) != progress_.bookmarks.end();
+                                std::make_pair(progress_.spineIndex, pageStarts_[currentPage_])) != progress_.bookmarks.end();
 
     std::vector<std::string> labels = {
-        std::string("Focus:") + (progress_.typo.focusedMode ? "ON" : "OFF"),
+        std::string("Focus:") + (progress_.typo.wordFocus ? "ON" : "OFF"),
         std::string("Font:") + fontName(progress_.typo.font),
-        std::string("Size:") + sizeName(progress_.typo.size),
+        std::string("Size:") + readingSizeName(progress_.typo.size),
         std::string("Space:") + spacingName(progress_.typo.lineSpacing),
         std::string("Margin:") + marginName(progress_.typo.margin),
         bookmarked ? "Mark:On" : "Mark",
-        isEpub_ ? "NextCh" : "Ch1",
+        isEpub_ ? "Contents" : "Ch1",
         "Refresh",
-        "Library"
+        "Library",
+        std::string("Hide bar:") + (progress_.typo.focusedMode ? "ON" : "OFF")
     };
 
-    // Two clean rows if needed, or single sleek horizontal strip across 792px
+    // Keep actions on stable rows as the selected label changes weight.
     int curX = 20;
-    int rowY = barY + 12;
+    int rowY = barY + 5;
     for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
         bool sel = (i == drawerSelected_);
         const Font& f = sel ? boldF : itemF;
         int w = measureText(f, labels[static_cast<size_t>(i)]);
-        if (curX + w > kScreenWidth - 20) {
+        if (i == 5) {
             curX = 20;
-            rowY += 22;
+            rowY += 29;
         }
         drawText(fb, f, curX, rowY, labels[static_cast<size_t>(i)]);
         if (sel) {
             fb.fillRect(curX, rowY + f.lineHeight + 1, w, 2, true);
         }
         curX += w;
-        if (i + 1 < static_cast<int>(labels.size())) {
+        if (i != 4 && i + 1 < static_cast<int>(labels.size())) {
             int nextW = measureText(itemF, labels[static_cast<size_t>(i + 1)]);
             if (curX + 18 + nextW <= kScreenWidth - 20) {
                 curX += 8;

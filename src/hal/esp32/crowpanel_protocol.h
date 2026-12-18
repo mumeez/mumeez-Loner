@@ -24,7 +24,10 @@ struct CrowPanelPins {
     static constexpr int kRotaryPush = 5;
 
     static constexpr int kSdCs = 10;
+    static constexpr int kSdClk = 39;
+    static constexpr int kSdMosi = 40;
     static constexpr int kSdMiso = 13;
+    static constexpr int kSdPwr = 42;
 };
 
 // CrowPanel 5.79" uses dual side-by-side SSD1683 controllers (each 400 x 272 -> 50 bytes/row)

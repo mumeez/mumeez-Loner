@@ -58,9 +58,12 @@ void seedSampleFiles(eink::hal::Storage& storage) {
 int main(int argc, char** argv) {
     std::string snapshotPath;
     eink::AppId startApp = eink::AppId::Launcher;
+    int scale = 0;  // 0 = 1:1 physical CrowPanel 5.79" size
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--snapshot" && i + 1 < argc) snapshotPath = argv[++i];
+        else if (arg == "--actual-size") scale = 0;
+        else if (arg == "--scale" && i + 1 < argc) scale = std::stoi(argv[++i]);
         else if (arg == "--app" && i + 1 < argc) {
             std::string a = argv[++i];
             if (a == "reader") startApp = eink::AppId::Reader;
@@ -71,7 +74,7 @@ int main(int argc, char** argv) {
     }
 
     bool headless = !snapshotPath.empty();
-    eink::sim::SimDisplay display(headless, 2);
+    eink::sim::SimDisplay display(headless, scale);
     if (!display.init()) {
         std::cerr << "Failed to initialize SDL2 simulator display\n";
         return 1;
@@ -106,7 +109,8 @@ int main(int argc, char** argv) {
         display.setTextInputMode(os.activeWantsTextInput());
         auto ev = display.pollEvent();
         if (ev.type == eink::hal::EventType::Quit) {
-            running = false;
+            os.switchTo(eink::AppId::Launcher);
+            running = os.activeAppId() != eink::AppId::Launcher;
         } else if (ev.type != eink::hal::EventType::None) {
             os.handleEvent(ev);
         }

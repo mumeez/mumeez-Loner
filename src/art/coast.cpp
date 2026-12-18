@@ -279,6 +279,26 @@ void drawElFaroCoast(Framebuffer& fb, Rect bounds, int wavePhase) {
     ditherGrayTo1Bit(c.data(), kCanvasW, kCanvasH, fb, b.x, b.y, b.w, b.h, DitherMode::Atkinson);
 }
 
+static void drawWordmark(Framebuffer& fb, int x, int y, int scale, const char* const rows[]) {
+    int s = std::max(1, scale);
+    for (int r = 0; r < 5; ++r) {
+        for (int col = 0; rows[r][col]; ++col) {
+            if (rows[r][col] == '#') fb.fillRect(x + col * s, y + r * s, s, s, true);
+        }
+    }
+}
+
+void drawLonerWordmark(Framebuffer& fb, int x, int y, int scale) {
+    static const char* rows[] = {
+        "#      ###   #   #  ####  ### ",
+        "#     #   #  ##  #  #     #  #",
+        "#     #   #  # # #  ###   ### ",
+        "#     #   #  #  ##  #     # # ",
+        "####   ###   #   #  ####  #  #"
+    };
+    drawWordmark(fb, x, y, scale, rows);
+}
+
 void drawMumeezWordmark(Framebuffer& fb, int x, int y, int scale) {
     // 5-row crisp pixel wordmark: "mumeez"
     static const char* kRows[5] = {
@@ -288,14 +308,7 @@ void drawMumeezWordmark(Framebuffer& fb, int x, int y, int scale) {
         "#   #  #  #  #   #  #     #     #   ",
         "#   #   ##   #   #  ####  ####  ####"
     };
-    int s = std::max(1, scale);
-    for (int r = 0; r < 5; ++r) {
-        for (int col = 0; kRows[r][col] != '\0'; ++col) {
-            if (kRows[r][col] == '#') {
-                fb.fillRect(x + col * s, y + r * s, s, s, true);
-            }
-        }
-    }
+    drawWordmark(fb, x, y, scale, kRows);
 }
 
 }  // namespace eink::art

@@ -46,6 +46,9 @@ public:
     virtual const char* title() const = 0;
     virtual bool wantsTextInput() const { return false; }
     virtual void onEnter(const AppContext& ctx, const std::string& arg) { (void)ctx; (void)arg; }
+    virtual bool canLeave(const AppContext&) { return true; }
+    virtual void onSleep(const AppContext&) {}
+    virtual void onWake(const AppContext&) {}
     virtual void onExit(const AppContext& ctx) { (void)ctx; }
     virtual bool onEvent(const AppContext& ctx, const hal::InputEvent& ev) = 0;
     virtual void render(const AppContext& ctx, Framebuffer& fb) = 0;

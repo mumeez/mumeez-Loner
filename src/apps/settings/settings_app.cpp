@@ -51,12 +51,10 @@ bool SettingsApp::onEvent(const AppContext& ctx, const hal::InputEvent& ev) {
         auto& cfg = ctx.state->mutableConfig();
         switch (selected_) {
             case 0:
-                cfg.defaultTypo.font = (cfg.defaultTypo.font == FontFamily::Serif) ? FontFamily::Sans : FontFamily::Serif;
+                cfg.defaultTypo.font = nextReadingFont(cfg.defaultTypo.font);
                 break;
             case 1:
-                if (cfg.defaultTypo.size == FontSize::Small) cfg.defaultTypo.size = FontSize::Medium;
-                else if (cfg.defaultTypo.size == FontSize::Medium) cfg.defaultTypo.size = FontSize::Large;
-                else cfg.defaultTypo.size = FontSize::Small;
+                cfg.defaultTypo.size = nextReadingSize(cfg.defaultTypo.size);
                 break;
             case 2:
                 cfg.sleepMinutes = (cfg.sleepMinutes == 5) ? 10 : (cfg.sleepMinutes == 10 ? 30 : 5);
@@ -95,14 +93,14 @@ void SettingsApp::render(const AppContext& ctx, Framebuffer& fb) {
     fb.drawHLine(16, 28, kScreenWidth - 32, true);
 
     GlobalConfig cfg = ctx.state ? ctx.state->config() : GlobalConfig{};
-    char timeBuf[32];
+    std::string timeStr;
     if (editingTime_) {
-        std::snprintf(timeBuf, sizeof(timeBuf), "[EDIT %02d:%02d] Up:+15m Down:+1h", editDt_.hour, editDt_.minute);
+        timeStr = "[EDIT " + StateStore::formatTime12h(editDt_) + "] Up:+15m Down:+1h";
     } else if (ctx.platform.clock && ctx.platform.clock->isSynced()) {
         auto dt = ctx.platform.clock->now();
-        std::snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d (Synced)", dt.hour, dt.minute);
+        timeStr = StateStore::formatTime12h(dt) + " (Synced)";
     } else {
-        std::snprintf(timeBuf, sizeof(timeBuf), "Unsynced (Push to set)");
+        timeStr = "Unsynced (Push to set)";
     }
 
     std::string ble = (ctx.platform.net && ctx.platform.net->isBleKeyboardConnected())
@@ -110,11 +108,12 @@ void SettingsApp::render(const AppContext& ctx, Framebuffer& fb) {
         : "Off (Push to pair BLE KB)";
 
     std::vector<std::string> rows = {
-        std::string("Default Reading Font: ") + (cfg.defaultTypo.font == FontFamily::Serif ? "Serif (Georgia)" : "Sans (Helvetica)"),
-        std::string("Default Reading Size: ") + (cfg.defaultTypo.size == FontSize::Small ? "Small" : (cfg.defaultTypo.size == FontSize::Large ? "Large" : "Medium")),
+        std::string("Default Reading Font: ") + (cfg.defaultTypo.font == FontFamily::Serif ? "Serif (Georgia)" :
+            cfg.defaultTypo.font == FontFamily::Atkinson ? "Atkinson Hyperlegible" : "Sans (Helvetica)"),
+        std::string("Default Reading Size: ") + readingSizeName(cfg.defaultTypo.size),
         "Auto Sleep Timer: " + std::to_string(cfg.sleepMinutes) + " min",
         "Full Refresh Every: " + std::to_string(cfg.readerFullRefreshEvery) + " turns",
-        std::string("Clock Time: ") + timeBuf,
+        std::string("Clock Time: ") + timeStr,
         std::string("BLE Keyboard: ") + ble
     };
 

@@ -30,8 +30,20 @@ eink::MumeezOS* gOs = nullptr;
 
 void setup() {
     Serial.begin(115200);
+    delay(200);
+    Serial.printf("[Loner] Booting on CrowPanel 5.79... (PSRAM free: %u bytes)\n",
+                  static_cast<unsigned>(ESP.getFreePsram()));
     gDisplay.init();
-    gStorage.init();
+    Serial.println("[Loner] Display initialized");
+    if (gStorage.init()) {
+        Serial.println("[Loner] SD card mounted");
+        gStorage.mkdirs("/books");
+        gStorage.mkdirs("/notes");
+        gStorage.mkdirs("/cheatsheets");
+        gStorage.mkdirs("/state");
+    } else {
+        Serial.println("[Loner] WARNING: SD card mount failed (check FAT32 format & seating)");
+    }
     gButtons.init();
 
     eink::hal::Platform plat{&gDisplay, &gStorage, &gClock, &gPower, &gNet};
@@ -58,7 +70,7 @@ void loop() {
         gOs->handleEvent(keyEv);
     }
     gOs->tick();
-    delay(15);
+    delay(gNet.isWifiActive() ? 2 : 15);
 }
 
 #endif  // ARDUINO

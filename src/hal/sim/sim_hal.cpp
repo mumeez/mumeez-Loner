@@ -1,12 +1,17 @@
 #include "hal/sim/sim_hal.h"
 
 #include <SDL.h>
+#ifdef __APPLE__
+#include <CoreGraphics/CoreGraphics.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -16,6 +21,9 @@ namespace eink::sim {
 namespace {
 constexpr uint32_t kPaperColor = 0xFFF4F2ECu;  // Matte warm e-ink white
 constexpr uint32_t kInkColor = 0xFF1A1A1Au;    // Crisp dark e-ink black
+constexpr float kCrowPanelPitchMm = 0.1755f;   // CrowPanel 5.79" (792x272) active pixel pitch
+constexpr float kCrowPanelWidthIn = (kScreenWidth * kCrowPanelPitchMm) / 25.4f;
+constexpr float kCrowPanelHeightIn = (kScreenHeight * kCrowPanelPitchMm) / 25.4f;
 }  // namespace
 
 SimDisplay::SimDisplay(bool headless, int scale)
@@ -35,13 +43,52 @@ bool SimDisplay::init() {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
         return false;
     }
+
+    int winW = kScreenWidth * (scale_ > 0 ? scale_ : 1);
+    int winH = kScreenHeight * (scale_ > 0 ? scale_ : 1);
+    std::string title = "Loner OS Simulator (792x272)";
+
+    if (scale_ <= 0) {
+        constexpr float kCrowPanelWidthMm = kScreenWidth * kCrowPanelPitchMm;   // 139.00 mm (5.47")
+        constexpr float kCrowPanelHeightMm = kScreenHeight * kCrowPanelPitchMm; // 47.74 mm (1.88")
+        bool sized = false;
+#ifdef __APPLE__
+        CGDirectDisplayID mainDisp = CGMainDisplayID();
+        CGSize mm = CGDisplayScreenSize(mainDisp);
+        size_t logicalW = CGDisplayPixelsWide(mainDisp);
+        size_t logicalH = CGDisplayPixelsHigh(mainDisp);
+        if (mm.width > 50.0 && mm.height > 50.0 && logicalW > 0 && logicalH > 0) {
+            double ptPerMmX = static_cast<double>(logicalW) / mm.width;
+            double ptPerMmY = static_cast<double>(logicalH) / mm.height;
+            winW = std::max(1, static_cast<int>(std::lround(kCrowPanelWidthMm * ptPerMmX)));
+            winH = std::max(1, static_cast<int>(std::lround(kCrowPanelHeightMm * ptPerMmY)));
+            sized = true;
+            std::cout << "CrowPanel 5.79\" 1:1 mode: " << winW << "x" << winH
+                      << " pt (screen " << logicalW << "x" << logicalH << " pt, "
+                      << mm.width << "x" << mm.height << " mm)\n";
+        }
+#endif
+        if (!sized) {
+            float ddpi = 0.0f, hdpi = 0.0f, vdpi = 0.0f;
+            if (SDL_GetDisplayDPI(0, &ddpi, &hdpi, &vdpi) == 0 && hdpi > 30.0f && vdpi > 30.0f) {
+                winW = std::max(1, static_cast<int>(std::lround(kCrowPanelWidthIn * hdpi)));
+                winH = std::max(1, static_cast<int>(std::lround(kCrowPanelHeightIn * vdpi)));
+                sized = true;
+            }
+        }
+        if (sized) {
+            title = "Loner OS — Actual Size (CrowPanel 5.79\": 5.47\" x 1.88\")";
+        }
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+    }
+
     window_ = SDL_CreateWindow(
-        "Loner OS Simulator (792x272)",
+        title.c_str(),
         SDL_WINDOWPOS_CENTERED,
         SDL_WINDOWPOS_CENTERED,
-        kScreenWidth * scale_,
-        kScreenHeight * scale_,
-        SDL_WINDOW_SHOWN);
+        winW,
+        winH,
+        SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!window_) return false;
     renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!renderer_) {
@@ -248,6 +295,7 @@ bool SimStorage::writeFile(const std::string& path, std::string_view data) {
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.write(data.data(), static_cast<std::streamsize>(data.size()));
+    out.close();
     return static_cast<bool>(out);
 }
 
