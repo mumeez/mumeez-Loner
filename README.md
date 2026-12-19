@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/LonerIcon-Lookout.svg" width="140" alt="Loner App Icon" />
+</p>
+
 # Loner OS
 
 A calm, distraction-free e-reader and Markdown writer OS for the **Elecrow CrowPanel 5.79" ESP32-S3 E-Paper** display (`792 × 272`, dual SSD1683).
